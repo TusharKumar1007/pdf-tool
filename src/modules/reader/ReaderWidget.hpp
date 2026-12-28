@@ -31,6 +31,7 @@ public:
 
 signals:
     void sidebarToggleRequested();
+    void openInToolRequested(int toolId, const QString& filePath);
     void tabCountChanged(int count);
 
 private:
@@ -39,6 +40,7 @@ private:
     SettingsService* m_settings = nullptr;
     QTabWidget* m_tabs = nullptr;
     QLabel* m_emptyState = nullptr;
+    AppTheme m_theme = AppTheme::Light;
     bool m_sidebarVisible = true;
 };
 

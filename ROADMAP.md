@@ -4,28 +4,28 @@ Every stage must be built, tested, benchmarked, documented, and **explicitly app
 
 ---
 
-## Stage 0 — Research, Audit & Architecture *(Current — Complete)*
+## Stage 0 — Research, Audit & Architecture *(Complete)*
 - [x] Inspect existing repository (`pdf.py`, `requirements.txt`, assets, git history)
 - [x] Audit local Windows 11 development toolchain
 - [x] Compare languages, GUI frameworks, PDF engines, and image libraries
 - [x] Verify licensing (BSD/Apache/LGPL v3 vs AGPLv3/GPL)
 - [x] Define architecture, directory structure, and compatibility matrix
 - [x] Create `PROJECT_PLAN.md`, `ARCHITECTURE.md`, `COMPATIBILITY.md`, `TECHNOLOGY_COMPARISON.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`
-- [ ] **Gate:** User reviews and approves recommended stack (`C++20 + Qt 6 Widgets + CMake + PDFium + QPDF`)
+- [x] **Gate:** User reviews and approves recommended stack (`C++20 + Qt 6 Widgets + CMake + PDFium + QPDF`)
 
-## Stage 1 — Application Foundation & Essential PDF Features
-- Preserve legacy Python app untouched (tag/branch `legacy-python-v0` or `legacy/` folder)
-- Bootstrap toolchain (MSVC Build Tools, CMake/Ninja, Qt 6, pinned PDFium & QPDF)
-- **App Shell:** Modern sidebar, top toolbar, Home screen, Recent Documents, multi-tab workspace, drag-and-drop, Settings persistence, Themes (Light / Dark / Eye Comfort)
-- **PDF Reader:** Continuous/single/two-page scroll, zoom presets (Fit Width, Fit Page, Actual Size), lazy async rendering, priority queue, LRU page & thumbnail cache, keyboard shortcuts, full-screen, doc info, non-destructive reading modes
-- **PDF Search:** `Ctrl+F`, word/phrase, case-sensitive, whole-word, next/prev, match count, highlight overlays (`ITextProvider`-ready)
-- **Image to PDF:** JPG/JPEG/PNG/BMP/TIFF/WEBP, thumbnails, large preview, drag-drop reorder, rotate, remove, A4/A3/Letter/Legal/Original, Portrait/Landscape, Fit/Fill/Aspect, margins, quality, background color, progress & cancel
-- **PDF Merge:** Multi-PDF list, page counts, preview, reorder, remove, graceful damaged-file handling
-- **PDF Split:** Extract selected pages, split by range, split every N pages, preview, output folder
-- **Page Organizer:** Virtualized thumbnail grid, multi-select, drag-drop reorder, rotate, delete, extract, save as new PDF
-- **Quality & Release:** Automated unit/integration tests, performance benchmarks, reproducible `windeployqt` + Inno Setup installer + portable `.zip`
+## Stage 1 — Application Foundation & Essential PDF Features *(Complete — v2.0.0)*
+- [x] Preserve legacy Python app untouched (tag `legacy-python-v0` and `legacy/` folder)
+- [x] Bootstrap toolchain (MSVC Build Tools, CMake/Ninja, Qt 6, pinned PDFium & QPDF)
+- [x] **App Shell:** Modern sidebar, top toolbar, Home screen, Recent Documents (with per-item remove & context menu), multi-tab workspace, single-instance IPC with minimized-window restore, drag-and-drop, Settings persistence, Themes (Light / Dark / Eye Comfort), rounded menus, brand-kit app icon
+- [x] **PDF Reader:** Continuous/single/two-page scroll, zoom presets (Fit Width, Fit Page, Actual Size), lazy async rendering, priority queue, LRU page & thumbnail cache, keyboard shortcuts, full-screen, doc info, non-destructive reading modes, compact **`Tools`** dropdown + tab right-click menu
+- [x] **PDF Search:** `Ctrl+F`, word/phrase, case-sensitive, whole-word, next/prev (`Enter`/`Shift+Enter`), match count, merged-line highlight overlays (`ITextProvider`-ready)
+- [x] **Image to PDF:** JPG/JPEG/PNG/BMP/TIFF/WEBP, thumbnails, large preview, drag-drop reorder, rotate, remove, A4/A3/Letter/Legal/Original, Portrait/Landscape, Fit/Fill/Aspect, margins, round quality slider, background color, progress & cancel
+- [x] **PDF Merge:** Multi-PDF list, page counts, preview, reorder, remove, graceful damaged-file handling, undo/redo
+- [x] **PDF Split:** Extract selected pages, split by range, split every N pages, preview, output folder
+- [x] **Page Organizer:** Uniform-canvas thumbnail grid, multi-select, drag-drop reorder with auto-scroll, rotate, delete, extract, undo/redo, Save As & Save In-Place (`Ctrl+S` with auto-reopen)
+- [x] **Quality & Release:** 15/15 automated GoogleTest unit tests, performance benchmarks, reproducible `windeployqt` + Inno Setup installer (`pdf_studio_setup.exe`) + portable `.zip` (`PdfStudio-win64-portable.zip`)
 
-## Stage 2 — Everyday PDF Productivity
+## Stage 2 — Everyday PDF Productivity *(Current — Planning)*
 - PDF to JPG / PNG & embedded image extraction
 - PDF compression (with size/quality profiles)
 - Rotate, crop, metadata viewer & editor

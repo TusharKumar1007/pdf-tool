@@ -101,6 +101,21 @@ void SettingsService::addRecentDocument(const QString& path) {
     emit recentDocumentsChanged();
 }
 
+void SettingsService::removeRecentDocument(const QString& path) {
+    const QString clean = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    QStringList list = recentDocuments();
+    const int before = list.size();
+    list.removeAll(path);
+    if (!clean.isEmpty()) {
+        list.removeAll(clean);
+    }
+    if (list.size() != before) {
+        m_settings.setValue("history/recentDocuments", list);
+        m_settings.sync();
+        emit recentDocumentsChanged();
+    }
+}
+
 void SettingsService::clearRecentDocuments() {
     m_settings.setValue("history/recentDocuments", QStringList{});
     m_settings.sync();

@@ -137,7 +137,13 @@ Chronological engineering log documenting audits, decisions, milestones, and tes
 - Rebuilt `Release` x64 (0 errors, 0 warnings); **14 / 14 GoogleTest passed (1.03s)**. Regenerated `out/PdfStudio-win64-portable.zip`.
 - Integrated `pdf-studio-brand-kit`: built multi-resolution `assets/icons/app.ico` (7 sizes: `16`–`256` px, 30.9 KB), embedded PE icon + Windows VersionInfo (`v2.0.0.0`) directly into `PdfStudio.exe` via `assets/app.rc`, wired full-color `brand_mark.png` in `SidebarWidget`, and updated feature icons (`Reader`, `Image to PDF`, `Merge`, `Split`, `Organize`) in `Icons.cpp` with matching brand-kit SVG geometry. Rebuilt `Release` x64 (0 errors, 0 warnings); **14 / 14 GoogleTest passed (1.79s)**; repackaged `out/PdfStudio-win64-portable.zip`.
 - Added single-instance IPC (`src/core/SingleInstance.hpp/.cpp` using `Qt6::Network` `QLocalServer`/`QLocalSocket`, user-scoped named pipe with `UserAccessOption`, JSON payload forwarding, and race/stale-pipe handling) so opening additional PDFs via Explorer / Open With / CLI opens them as new tabs inside the existing PDF Studio window and brings it to front instead of spawning duplicate windows. Rebuilt `Release` x64 (0 errors, 0 warnings); **15 / 15 GoogleTest passed (1.60s)**; repackaged `out/PdfStudio-win64-portable.zip`.
+- Final Stage 1 polish:
+  - Added individual recent-document removal (`SettingsService::removeRecentDocument`, per-row `×` button + right-click context menu with Open / Show in Explorer / Remove from Recent), fixed `RecentList::item` vertical padding conflict so rows render cleanly at `44 px` height.
+  - Added compact **`Tools`** dropdown in the Reader toolbar + tab bar right-click menu to send the active PDF directly into **Merge PDFs**, **Split PDF**, or **Page Organizer**.
+  - Added modern rounded Fluent-style `QMenu` styling globally in `ThemeService.cpp` with `WA_TranslucentBackground` on custom menus.
+  - Fixed flashing white ghost boxes under landscape pages in Page Organizer by centering every thumbnail/placeholder inside a uniform `136×178` transparent canvas (`makeUniformThumbIcon` / `makePlaceholderIcon`) and repainting immediately after async loads.
+  - Updated `PageOrganizerWidget::saveInPlace()` to automatically reopen the updated PDF in PDF Reader.
+  - Updated `README.md` and `ROADMAP.md` marking **Stage 1 complete**.
 
-### Next Step (Awaiting User Testing & Approval)
-- User tests the full Stage 1 suite in `build/release/PdfStudio.exe` (Reader + Image-to-PDF + Merge + Split + Page Organizer).
-- Upon approval, either finish Stage 1 distribution packaging (Inno Setup + `THIRD_PARTY_LICENSES.txt`) or begin **Stage 2 — Everyday PDF Productivity**.
+### Next Step
+- **Stage 2 — Everyday PDF Productivity** approved to begin planning (PDF to JPG/PNG, image extraction, compression, rotate/crop, metadata viewer/editor, watermarks, page numbering, password protection).

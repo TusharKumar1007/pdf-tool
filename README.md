@@ -10,23 +10,25 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 ## Features
 
 ### PDF Reader
-- Multi-tab PDF viewing with drag-and-drop opening and recent documents history
+- **Single-Instance IPC:** Opening additional PDFs from Explorer / Open With / CLI opens them as new tabs inside the existing window and restores it automatically if minimized
+- Multi-tab PDF viewing with drag-and-drop opening, individual recent-document removal (`×` button + right-click menu with **Show in Explorer**), and **Clear** history
+- **Open in PDF Tools:** Compact **`Tools`** dropdown in the Reader toolbar and tab right-click menu to send the active PDF directly to **Merge PDFs**, **Split PDF**, or **Page Organizer**
 - **Layouts:** Continuous scrolling, Single Page, and Two Page views
 - **Zoom & Fit:** Zoom In/Out (`Ctrl+Plus`/`Ctrl+Minus`, `Ctrl+Wheel`), persistent **Fit Width** (fits every page to its own width even on mixed portrait/landscape PDFs), and **Fit Page**
 - **Non-destructive Reading Modes:** Light (Original), Dark, and Eye Comfort (warm paper tint) without altering source PDFs
 - **Seamless Backdrop:** Matches active page edge color so dark PDFs render cleanly without glaring side bars
 - **Lazy Async Rendering:** Background PDFium worker, priority queue (Visible > Prefetch > Thumbnail), generation-based cancellation, and configurable byte-budgeted LRU page cache
 - **Lazy Thumbnail Sidebar:** Viewport-driven rendering; select and press `Enter` to jump
-- **Text Search (`Ctrl+F`):** Async word/phrase search, Match Case, Whole Word, match count, `Enter` (next) / `Shift+Enter` (previous), centers exact match rect even at high zoom
+- **Text Search (`Ctrl+F`):** Async word/phrase search, Match Case, Whole Word, match count, `Enter` (next) / `Shift+Enter` (previous), centers exact match rect even at high zoom, smooth merged-line highlight overlays
 - **Password-Protected PDFs:** Clean password prompt on open
 - **Document Info:** Metadata, PDF version, page count, and file size
-- **UI Themes:** Light Mode, Dark Mode, and Eye Comfort Mode with native DWM dark titlebar
+- **UI Themes:** Light Mode, Dark Mode, and Eye Comfort Mode with native DWM dark titlebar, rounded Fluent-style dropdown/context menus, and custom app icon (`assets/icons/app.ico`)
 
 ### Essential PDF Tools
 - **Image to PDF:** JPG, JPEG, PNG, BMP, TIFF, WEBP — live cached preview, instant zero-lag rotation, drag-and-drop reordering, A4/A3/Letter/Legal/Original, Auto/Portrait/Landscape, Fit/Fill/Stretch, custom margins (mm), JPEG quality slider, background color, one-image-per-page or 2×2 grid, progress & cancellation, fast lossless JPEG `/DCTDecode` pass-through
 - **Merge PDFs:** Lossless QPDF merge, async page counts & file sizes, first-page preview, drag-and-drop and Up/Down reordering
 - **Split PDF:** Extract pages (`Save As…` prompt), split by custom range groups (`1-3, 5, 8-10`), or split every N pages with configurable filename prefix & overwrite confirmation
-- **Page Organizer:** Custom reflowing thumbnail grid with smooth drag-and-drop auto-scroll, multi-select (`Ctrl+Click` / `Shift+Click`), Move Left/Right, **Move to…** position jump, instant rotate, delete, extract selected, Reset, **Save As…**, and **Save In-Place** (`Ctrl+S` with confirmation)
+- **Page Organizer:** Custom reflowing thumbnail grid with uniform-canvas thumbnails (zero ghost boxes on mixed orientations), smooth drag-and-drop auto-scroll, multi-select (`Ctrl+Click` / `Shift+Click`), Move Left/Right, **Move to…** position jump, instant rotate, delete, extract selected, Reset, **Save As…**, and **Save In-Place** (`Ctrl+S` with confirmation and automatic reopen in Reader)
 - **Lightweight Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Instant snapshot-based undo/redo across **Page Organizer**, **Image to PDF**, and **Merge PDFs**
 
 ---
@@ -53,7 +55,7 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 | Component | Version | License |
 | :--- | :--- | :--- |
 | C++20 (MSVC v143) | VS 2022 Build Tools | — |
-| Qt 6 Widgets / Gui / Core / Svg / PrintSupport | `6.8.2` (dynamically linked) | LGPL v3 |
+| Qt 6 Widgets / Gui / Core / Svg / PrintSupport / Network | `6.8.2` (dynamically linked) | LGPL v3 |
 | PDFium (rendering & text search) | `chromium/8230` (win-x64, non-V8) | BSD-3-Clause / Apache-2.0 |
 | QPDF (lossless merge/split/rotate/write) | `11.10.1` (msvc64) | Apache-2.0 |
 | spdlog (rotating file logger) | `1.15.0` (header-only) | MIT |

@@ -22,6 +22,7 @@ public:
     void applyTheme(AppTheme theme);
     void setFileOpenChecker(std::function<bool(const QString&)> fn);
     void promptAddPdfs();
+    void addPdfFiles(const QStringList& paths);
     void undo();
     void redo();
 
@@ -47,7 +48,6 @@ private:
     void restoreState(const MergeListSnapshot& state);
     void updateUndoRedoButtons();
 
-    void addPdfFiles(const QStringList& paths);
     void updateSummaryAndPreview();
     void startMerge();
 

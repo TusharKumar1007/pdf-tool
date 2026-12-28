@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QMenu>
 #include <QMessageBox>
 #include <QScrollArea>
 #include <QSplitter>
@@ -136,6 +137,12 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     m_findBtn->setToolTip("Search text (Ctrl+F)");
     m_findBtn->setCursor(Qt::PointingHandCursor);
 
+    m_toolsBtn = new QPushButton("  Tools", toolbar);
+    m_toolsBtn->setObjectName("ToolbarChip");
+    m_toolsBtn->setIconSize(QSize(15, 15));
+    m_toolsBtn->setToolTip("Open this PDF in PDF Tools");
+    m_toolsBtn->setCursor(Qt::PointingHandCursor);
+
     m_infoBtn = new QPushButton(toolbar);
     m_infoBtn->setObjectName("IconButton");
     m_infoBtn->setIconSize(QSize(17, 17));
@@ -163,6 +170,7 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     tb->addWidget(m_modeCombo);
     tb->addStretch(1);
     tb->addWidget(m_findBtn);
+    tb->addWidget(m_toolsBtn);
     tb->addWidget(m_infoBtn);
 
     auto* toolbarScroll = new QScrollArea(this);
@@ -233,6 +241,23 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     });
 
     connect(m_findBtn, &QPushButton::clicked, this, &DocumentTabWidget::activateSearch);
+    connect(m_toolsBtn, &QPushButton::clicked, this, [this] {
+        const ThemePalette p = ThemeService::paletteFor(m_theme);
+        QMenu menu(this);
+        menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+        menu.setAttribute(Qt::WA_TranslucentBackground);
+        QAction* mergeAct = menu.addAction(Icons::get(IconId::Merge, p.accent, 16), "Merge PDFs");
+        QAction* splitAct = menu.addAction(Icons::get(IconId::Split, p.accent, 16), "Split PDF");
+        QAction* orgAct = menu.addAction(Icons::get(IconId::Layers, p.accent, 16), "Page Organizer");
+        QAction* chosen = menu.exec(m_toolsBtn->mapToGlobal(QPoint(0, m_toolsBtn->height() + 4)));
+        if (chosen == mergeAct) {
+            emit openInToolRequested(2, m_info.filePath);
+        } else if (chosen == splitAct) {
+            emit openInToolRequested(3, m_info.filePath);
+        } else if (chosen == orgAct) {
+            emit openInToolRequested(4, m_info.filePath);
+        }
+    });
     connect(m_infoBtn, &QPushButton::clicked, this, &DocumentTabWidget::showDocumentInfoDialog);
 
     connect(m_searchBar, &SearchBar::searchRequested, this, [this](const QString& q, SearchOptions opts) {
@@ -265,6 +290,7 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
 }
 
 void DocumentTabWidget::applyTheme(AppTheme theme) {
+    m_theme = theme;
     const ThemePalette p = ThemeService::paletteFor(theme);
     m_sidebarToggleBtn->setIcon(Icons::getDual(IconId::PanelLeft, p.textSecondary, p.accent, 17));
     m_thumbToggleBtn->setIcon(Icons::getDual(IconId::LayoutGrid, p.textSecondary, p.accent, 16));
@@ -275,6 +301,7 @@ void DocumentTabWidget::applyTheme(AppTheme theme) {
     m_fitWidthBtn->setIcon(Icons::get(IconId::FitWidth, p.textPrimary, 16));
     m_fitPageBtn->setIcon(Icons::get(IconId::FitPage, p.textPrimary, 16));
     m_findBtn->setIcon(Icons::get(IconId::Search, p.textPrimary, 15));
+    m_toolsBtn->setIcon(Icons::get(IconId::Wrench, p.textPrimary, 15));
     m_infoBtn->setIcon(Icons::get(IconId::Info, p.textSecondary, 17));
     m_searchBar->applyTheme(theme);
 }

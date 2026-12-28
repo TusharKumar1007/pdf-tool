@@ -47,6 +47,7 @@ public:
 
     QStringList recentDocuments() const;
     void addRecentDocument(const QString& path);
+    void removeRecentDocument(const QString& path);
     void clearRecentDocuments();
 
     void sync();

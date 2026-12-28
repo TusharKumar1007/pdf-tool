@@ -41,6 +41,7 @@ public:
 
 signals:
     void sidebarToggleRequested();
+    void openInToolRequested(int toolId, const QString& filePath);
 
 private:
     DocumentInfo m_info;
@@ -60,7 +61,9 @@ private:
     QPushButton* m_fitWidthBtn = nullptr;
     QPushButton* m_fitPageBtn = nullptr;
     QPushButton* m_findBtn = nullptr;
+    QPushButton* m_toolsBtn = nullptr;
     QPushButton* m_infoBtn = nullptr;
+    AppTheme m_theme = AppTheme::Light;
 
     QSpinBox* m_pageSpin = nullptr;
     QLabel* m_pageTotalLabel = nullptr;

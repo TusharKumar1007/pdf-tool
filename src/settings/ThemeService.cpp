@@ -379,6 +379,38 @@ QString ThemeService::buildStylesheet(AppTheme theme) {
             outline: none;
         }
 
+        /* Context & Dropdown Menus */
+        QMenu {
+            background-color: %8;
+            border: 1px solid %4;
+            border-radius: 10px;
+            padding: 6px;
+        }
+        QMenu::item {
+            background-color: transparent;
+            color: %2;
+            padding: 8px 16px 8px 12px;
+            margin: 1px 0px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            font-weight: 500;
+        }
+        QMenu::item:selected {
+            background-color: %12;
+            color: %6;
+        }
+        QMenu::item:disabled {
+            color: %10;
+        }
+        QMenu::icon {
+            padding-left: 4px;
+        }
+        QMenu::separator {
+            height: 1px;
+            background-color: %4;
+            margin: 5px 8px;
+        }
+
         /* Tabs */
         QTabWidget::pane {
             border: none;
@@ -449,7 +481,7 @@ QString ThemeService::buildStylesheet(AppTheme theme) {
             outline: none;
         }
         QListWidget#RecentList::item {
-            padding: 10px 12px;
+            padding: 0px 4px;
             border-radius: 8px;
             margin: 2px 0px;
         }

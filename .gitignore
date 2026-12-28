@@ -22,9 +22,9 @@ installer/Output/
 *.tgz
 
 # Project-local downloaded SDKs & tools
-deps/
-tools/
-.cache/
+/deps/
+/tools/
+/.cache/
 
 # Logs, temp files, local settings & IDE noise
 *.log

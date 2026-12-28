@@ -6,6 +6,8 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMenu>
+#include <QProcess>
 #include <QVBoxLayout>
 
 namespace pdfstudio {
@@ -106,10 +108,35 @@ HomeWidget::HomeWidget(SettingsService* settings, QWidget* parent)
     m_recentList->setIconSize(QSize(20, 20));
     m_recentList->setSpacing(2);
     m_recentList->setMinimumHeight(220);
+    m_recentList->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_recentList, &QListWidget::itemActivated, this, [this](QListWidgetItem* item) {
         const QString path = item->data(Qt::UserRole).toString();
         if (!path.isEmpty()) {
             emit openRecentRequested(path);
+        }
+    });
+    connect(m_recentList, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QListWidgetItem* item = m_recentList->itemAt(pos);
+        if (!item) return;
+        const QString path = item->data(Qt::UserRole).toString();
+        if (path.isEmpty()) return;
+
+        QMenu menu(this);
+        menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+        menu.setAttribute(Qt::WA_TranslucentBackground);
+        QAction* openAct = menu.addAction("Open");
+        QAction* showAct = menu.addAction("Show in Explorer");
+        menu.addSeparator();
+        QAction* removeAct = menu.addAction("Remove from Recent");
+
+        QAction* chosen = menu.exec(m_recentList->viewport()->mapToGlobal(pos));
+        if (chosen == openAct) {
+            emit openRecentRequested(path);
+        } else if (chosen == showAct) {
+            const QString nativePath = QFileInfo(path).absoluteFilePath().replace('/', '\\');
+            QProcess::startDetached("explorer.exe", {QStringLiteral("/select,\"%1\"").arg(nativePath)});
+        } else if (chosen == removeAct) {
+            m_settings->removeRecentDocument(path);
         }
     });
     root->addWidget(m_recentList, 1);
@@ -135,22 +162,66 @@ void HomeWidget::refreshRecentDocuments() {
     m_recentList->clear();
     const ThemePalette p = ThemeService::paletteFor(m_theme);
     const QIcon fileIcon = Icons::get(IconId::FilePdf, p.accent, 20);
+    const QIcon closeIcon = Icons::get(IconId::Close, p.textSecondary, 13);
     const QStringList recents = m_settings->recentDocuments();
+    m_clearBtn->setEnabled(!recents.isEmpty());
+
     if (recents.isEmpty()) {
-        auto* empty = new QListWidgetItem("No recent documents yet — click \"Browse PDF…\" or drop a file here.");
+        auto* empty = new QListWidgetItem("   No recent documents yet — click \"Browse PDF…\" or drop a file here.");
         empty->setFlags(Qt::NoItemFlags);
+        empty->setSizeHint(QSize(0, 48));
         m_recentList->addItem(empty);
         return;
     }
+
     for (const QString& path : recents) {
         const QFileInfo info(path);
         const QString label = info.exists()
             ? QString("%1   —   %2").arg(info.fileName(), info.absolutePath())
             : QString("%1 (missing)   —   %2").arg(info.fileName(), info.absolutePath());
-        auto* item = new QListWidgetItem(fileIcon, label);
+
+        auto* item = new QListWidgetItem();
         item->setData(Qt::UserRole, path);
         item->setToolTip(path);
+        item->setSizeHint(QSize(0, 44));
         m_recentList->addItem(item);
+
+        auto* row = new QWidget(m_recentList);
+        row->setStyleSheet("background: transparent;");
+        auto* hl = new QHBoxLayout(row);
+        hl->setContentsMargins(12, 0, 8, 0);
+        hl->setSpacing(10);
+
+        auto* iconLbl = new QLabel(row);
+        iconLbl->setPixmap(fileIcon.pixmap(18, 18));
+        iconLbl->setFixedSize(20, 20);
+        iconLbl->setAlignment(Qt::AlignCenter);
+        iconLbl->setStyleSheet("background: transparent;");
+
+        auto* textLbl = new QLabel(label, row);
+        textLbl->setStyleSheet(QString("background: transparent; color: %1; font-size: 13px;")
+                                   .arg(info.exists() ? p.textPrimary.name() : p.textSecondary.name()));
+        textLbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+        auto* removeBtn = new QPushButton(row);
+        removeBtn->setIcon(closeIcon);
+        removeBtn->setIconSize(QSize(14, 14));
+        removeBtn->setFixedSize(28, 28);
+        removeBtn->setToolTip("Remove from recent documents");
+        removeBtn->setCursor(Qt::PointingHandCursor);
+        removeBtn->setStyleSheet(QString(
+            "QPushButton { background: transparent; border: none; border-radius: 6px; padding: 0px;"
+            " min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }"
+            "QPushButton:hover { background: %1; }")
+            .arg(p.surfaceAltBg.name()));
+        connect(removeBtn, &QPushButton::clicked, this, [this, path] {
+            m_settings->removeRecentDocument(path);
+        });
+
+        hl->addWidget(iconLbl, 0, Qt::AlignVCenter);
+        hl->addWidget(textLbl, 1, Qt::AlignVCenter);
+        hl->addWidget(removeBtn, 0, Qt::AlignVCenter);
+        m_recentList->setItemWidget(item, row);
     }
 }
 

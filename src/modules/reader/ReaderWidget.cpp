@@ -1,7 +1,11 @@
 #include "modules/reader/ReaderWidget.hpp"
 #include "core/FileSafety.hpp"
+#include "settings/ThemeService.hpp"
+#include "ui/Icons.hpp"
 
 #include <QFileInfo>
+#include <QMenu>
+#include <QTabBar>
 #include <QVBoxLayout>
 
 namespace pdfstudio {
@@ -22,6 +26,43 @@ ReaderWidget::ReaderWidget(DocumentManager* docManager,
     m_tabs->setTabsClosable(true);
     m_tabs->setMovable(true);
     m_tabs->setDocumentMode(true);
+    m_tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
+
+    connect(m_tabs->tabBar(), &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        const int idx = m_tabs->tabBar()->tabAt(pos);
+        if (idx < 0) return;
+        auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(idx));
+        if (!tab) return;
+
+        const QString filePath = tab->info().filePath;
+        const ThemePalette p = ThemeService::paletteFor(m_theme);
+        QMenu menu(this);
+        menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+        menu.setAttribute(Qt::WA_TranslucentBackground);
+        QAction* mergeAct = menu.addAction(Icons::get(IconId::Merge, p.accent, 16), "Open in Merge PDFs");
+        QAction* splitAct = menu.addAction(Icons::get(IconId::Split, p.accent, 16), "Open in Split PDF");
+        QAction* orgAct = menu.addAction(Icons::get(IconId::Layers, p.accent, 16), "Open in Page Organizer");
+        menu.addSeparator();
+        QAction* closeAct = menu.addAction("Close Tab");
+
+        QAction* chosen = menu.exec(m_tabs->tabBar()->mapToGlobal(pos));
+        if (chosen == mergeAct) {
+            emit openInToolRequested(2, filePath);
+        } else if (chosen == splitAct) {
+            emit openInToolRequested(3, filePath);
+        } else if (chosen == orgAct) {
+            emit openInToolRequested(4, filePath);
+        } else if (chosen == closeAct) {
+            const uint64_t id = tab->docId();
+            m_tabs->removeTab(idx);
+            tab->deleteLater();
+            m_docManager->closeDocument(id);
+            const bool hasTabs = m_tabs->count() > 0;
+            m_tabs->setVisible(hasTabs);
+            m_emptyState->setVisible(!hasTabs);
+            emit tabCountChanged(m_tabs->count());
+        }
+    });
 
     m_emptyState = new QLabel("No PDF open. Click \"+ Open PDF\" or drop a PDF onto this window.", this);
     m_emptyState->setObjectName("SecondaryText");
@@ -131,6 +172,8 @@ void ReaderWidget::addDocumentTab(const DocumentInfo& info) {
     tab->setSidebarVisibleState(m_sidebarVisible);
     connect(tab, &DocumentTabWidget::sidebarToggleRequested,
             this, &ReaderWidget::sidebarToggleRequested);
+    connect(tab, &DocumentTabWidget::openInToolRequested,
+            this, &ReaderWidget::openInToolRequested);
     const QString label = QFileInfo(info.filePath).fileName();
     const int idx = m_tabs->addTab(tab, label);
     m_tabs->setTabToolTip(idx, info.filePath);
@@ -150,6 +193,7 @@ void ReaderWidget::setSidebarVisibleState(bool visible) {
 }
 
 void ReaderWidget::applyTheme(AppTheme theme) {
+    m_theme = theme;
     for (int i = 0; i < m_tabs->count(); ++i) {
         if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
             tab->applyTheme(theme);

@@ -27,6 +27,7 @@ public:
     void setFileOpenChecker(std::function<bool(const QString&)> fn);
     void setCloseOpenFileFn(std::function<bool(const QString&)> fn);
     void openSourcePdf();
+    void loadPdfPath(const QString& path);
     void saveInPlace();
     void undo();
     void redo();
@@ -52,7 +53,6 @@ private:
     void restoreState(const OrganizerSnapshot& state);
     void updateUndoRedoButtons();
 
-    void loadPdfPath(const QString& path);
     void rebuildGridFromOriginal();
     void relabelAllPages();
     void moveSelectedBy(int delta);

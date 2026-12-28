@@ -88,6 +88,10 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     connect(m_sidebar, &SidebarWidget::collapseRequested, this, [this] { setSidebarVisible(false); });
     connect(m_floatingSidebarBtn, &QPushButton::clicked, this, [this] { setSidebarVisible(true); });
     connect(m_readerWidget, &ReaderWidget::sidebarToggleRequested, this, &MainWindow::toggleSidebar);
+    connect(m_readerWidget, &ReaderWidget::openInToolRequested, this, [this](int toolId, const QString& path) {
+        m_toolsWidget->openToolWithPdf(static_cast<PdfToolId>(toolId), path);
+        navigateTo(NavPage::Tools);
+    });
     connect(m_readerWidget, &ReaderWidget::tabCountChanged, this, [this](int) {
         setSidebarVisible(m_sidebar->isVisible());
     });

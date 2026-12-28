@@ -228,6 +228,11 @@ void SplitPdfWidget::updateModeUi() {
 void SplitPdfWidget::chooseSourcePdf() {
     const QString path = QFileDialog::getOpenFileName(this, "Select PDF to Split", {}, "PDF Files (*.pdf)");
     if (path.isEmpty()) return;
+    loadSourcePdf(path);
+}
+
+void SplitPdfWidget::loadSourcePdf(const QString& path) {
+    if (path.isEmpty()) return;
 
     QpdfEngine qpdf;
     const auto pcRes = qpdf.getPageCount(path);

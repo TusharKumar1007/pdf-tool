@@ -22,6 +22,7 @@ public:
     void applyTheme(AppTheme theme);
     void setFileOpenChecker(std::function<bool(const QString&)> fn);
     void chooseSourcePdf();
+    void loadSourcePdf(const QString& path);
 
 signals:
     void backRequested();

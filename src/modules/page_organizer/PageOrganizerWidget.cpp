@@ -31,12 +31,40 @@ constexpr int kRoleOrigIndex = Qt::UserRole;
 constexpr int kRoleRotation = Qt::UserRole + 1;
 constexpr const char* kMimePages = "application/x-pdfstudio-organizer-pages";
 
+constexpr int kThumbW = 136;
+constexpr int kThumbH = 178;
+
 QImage rotateThumb(const QImage& base, int degrees) {
     const int norm = ((degrees % 360) + 360) % 360;
     if (norm == 0 || base.isNull()) return base;
     QTransform tr;
     tr.rotate(norm);
     return base.transformed(tr, Qt::SmoothTransformation);
+}
+
+QIcon makeUniformThumbIcon(const QImage& base, int degrees) {
+    QPixmap canvas(kThumbW, kThumbH);
+    canvas.fill(Qt::transparent);
+    const QImage rotated = rotateThumb(base, degrees);
+    if (!rotated.isNull()) {
+        const QImage scaled = rotated.scaled(kThumbW, kThumbH, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QPainter p(&canvas);
+        const int x = (kThumbW - scaled.width()) / 2;
+        const int y = (kThumbH - scaled.height()) / 2;
+        p.drawImage(x, y, scaled);
+    }
+    return QIcon(canvas);
+}
+
+QIcon makePlaceholderIcon() {
+    QPixmap canvas(kThumbW, kThumbH);
+    canvas.fill(Qt::transparent);
+    QPainter p(&canvas);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(232, 236, 243));
+    p.drawRoundedRect(QRect(4, 4, kThumbW - 8, kThumbH - 8), 4, 4);
+    return QIcon(canvas);
 }
 } // namespace
 
@@ -523,16 +551,14 @@ void PageOrganizerWidget::updateUndoRedoButtons() {
 
 void PageOrganizerWidget::restoreState(const OrganizerSnapshot& state) {
     m_grid->clear();
-    QPixmap placeholder(128, 170);
-    placeholder.fill(QColor(232, 236, 243));
-    const QIcon phIcon(placeholder);
+    const QIcon phIcon = makePlaceholderIcon();
     for (const PageState& ps : state) {
         auto* item = new QListWidgetItem(phIcon, QString("Page %1").arg(ps.origIndex + 1));
         item->setData(kRoleOrigIndex, ps.origIndex);
         item->setData(kRoleRotation, ps.rotation);
         item->setTextAlignment(Qt::AlignHCenter);
         if (m_thumbCache.contains(ps.origIndex)) {
-            item->setIcon(QIcon(QPixmap::fromImage(rotateThumb(m_thumbCache[ps.origIndex], ps.rotation))));
+            item->setIcon(makeUniformThumbIcon(m_thumbCache[ps.origIndex], ps.rotation));
         }
         m_grid->addItem(item);
     }
@@ -574,9 +600,7 @@ void PageOrganizerWidget::rebuildGridFromOriginal() {
     m_grid->clear();
     if (m_sourcePath.isEmpty() || m_origPageCount <= 0) return;
 
-    QPixmap placeholder(128, 170);
-    placeholder.fill(QColor(232, 236, 243));
-    const QIcon phIcon(placeholder);
+    const QIcon phIcon = makePlaceholderIcon();
 
     for (int i = 0; i < m_origPageCount; ++i) {
         auto* item = new QListWidgetItem(phIcon, QString("%1 · Page %2").arg(i + 1).arg(i + 1));
@@ -584,7 +608,7 @@ void PageOrganizerWidget::rebuildGridFromOriginal() {
         item->setData(kRoleRotation, 0);
         item->setTextAlignment(Qt::AlignHCenter);
         if (m_thumbCache.contains(i)) {
-            item->setIcon(QIcon(QPixmap::fromImage(m_thumbCache[i])));
+            item->setIcon(makeUniformThumbIcon(m_thumbCache[i], 0));
         }
         m_grid->addItem(item);
     }
@@ -610,9 +634,10 @@ void PageOrganizerWidget::rebuildGridFromOriginal() {
                         auto* item = m_grid->item(row);
                         if (item->data(kRoleOrigIndex).toInt() == i) {
                             const int rot = item->data(kRoleRotation).toInt();
-                            item->setIcon(QIcon(QPixmap::fromImage(rotateThumb(img, rot))));
+                            item->setIcon(makeUniformThumbIcon(img, rot));
                         }
                     }
+                    m_grid->viewport()->update();
                 }, Qt::QueuedConnection);
             }
         }
@@ -695,7 +720,7 @@ void PageOrganizerWidget::rotateSelected(int deltaDegrees) {
         const int newRot = (item->data(kRoleRotation).toInt() + deltaDegrees + 360) % 360;
         item->setData(kRoleRotation, newRot);
         if (m_thumbCache.contains(orig)) {
-            item->setIcon(QIcon(QPixmap::fromImage(rotateThumb(m_thumbCache[orig], newRot))));
+            item->setIcon(makeUniformThumbIcon(m_thumbCache[orig], newRot));
         }
     }
     relabelAllPages();
@@ -807,6 +832,7 @@ void PageOrganizerWidget::saveInPlace() {
             if (res.isOk()) {
                 emit notifyRequested(QString("Saved changes in place to %1").arg(QFileInfo(src).fileName()), 1);
                 loadPdfPath(src);
+                emit openGeneratedPdfRequested(src);
             } else {
                 emit notifyRequested(QString("Save in place failed: %1").arg(res.error().message), 3);
             }
