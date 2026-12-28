@@ -1,0 +1,168 @@
+#include "modules/reader/ReaderWidget.hpp"
+#include "core/FileSafety.hpp"
+
+#include <QFileInfo>
+#include <QVBoxLayout>
+
+namespace pdfstudio {
+
+ReaderWidget::ReaderWidget(DocumentManager* docManager,
+                           SearchService* searchService,
+                           SettingsService* settings,
+                           QWidget* parent)
+    : QWidget(parent),
+      m_docManager(docManager),
+      m_searchService(searchService),
+      m_settings(settings) {
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    m_tabs = new QTabWidget(this);
+    m_tabs->setTabsClosable(true);
+    m_tabs->setMovable(true);
+    m_tabs->setDocumentMode(true);
+
+    m_emptyState = new QLabel("No PDF open. Click \"+ Open PDF\" or drop a PDF onto this window.", this);
+    m_emptyState->setObjectName("SecondaryText");
+    m_emptyState->setAlignment(Qt::AlignCenter);
+
+    layout->addWidget(m_tabs, 1);
+    layout->addWidget(m_emptyState, 1);
+    m_tabs->hide();
+
+    connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int index) {
+        if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(index))) {
+            const uint64_t id = tab->docId();
+            m_tabs->removeTab(index);
+            tab->deleteLater();
+            m_docManager->closeDocument(id);
+        }
+        const bool hasTabs = m_tabs->count() > 0;
+        m_tabs->setVisible(hasTabs);
+        m_emptyState->setVisible(!hasTabs);
+        emit tabCountChanged(m_tabs->count());
+    });
+
+    connect(m_docManager, &DocumentManager::pageRendered,
+            this, [this](uint64_t docId, int pageIndex, int scaleKey, ReadingMode mode, bool isThumbnail, uint64_t) {
+                for (int i = 0; i < m_tabs->count(); ++i) {
+                    if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
+                        if (tab->docId() == docId) {
+                            tab->handlePageRendered(docId, pageIndex, scaleKey, mode, isThumbnail);
+                        }
+                    }
+                }
+            });
+
+    connect(m_searchService, &SearchService::searchCompleted,
+            this, [this](uint64_t docId, QString query, QVector<SearchMatch> matches) {
+                for (int i = 0; i < m_tabs->count(); ++i) {
+                    if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
+                        if (tab->docId() == docId) {
+                            tab->handleSearchCompleted(docId, query, matches);
+                        }
+                    }
+                }
+            });
+}
+
+bool ReaderWidget::isFileOpen(const QString& filePath) const {
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
+            if (FileSafety::pathsReferToSameFile(tab->info().filePath, filePath)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool ReaderWidget::closeFileIfOpen(const QString& filePath) {
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
+            if (FileSafety::pathsReferToSameFile(tab->info().filePath, filePath)) {
+                const uint64_t id = tab->docId();
+                m_tabs->removeTab(i);
+                tab->deleteLater();
+                m_docManager->closeDocument(id);
+                const bool hasTabs = m_tabs->count() > 0;
+                m_tabs->setVisible(hasTabs);
+                m_emptyState->setVisible(!hasTabs);
+                emit tabCountChanged(m_tabs->count());
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void ReaderWidget::closeCurrentTab() {
+    const int idx = m_tabs->currentIndex();
+    if (idx < 0) {
+        return;
+    }
+    if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(idx))) {
+        const uint64_t id = tab->docId();
+        m_tabs->removeTab(idx);
+        tab->deleteLater();
+        m_docManager->closeDocument(id);
+    }
+    const bool hasTabs = m_tabs->count() > 0;
+    m_tabs->setVisible(hasTabs);
+    m_emptyState->setVisible(!hasTabs);
+    emit tabCountChanged(m_tabs->count());
+}
+
+bool ReaderWidget::focusIfAlreadyOpen(const QString& filePath) {
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
+            if (FileSafety::pathsReferToSameFile(tab->info().filePath, filePath)) {
+                m_tabs->setCurrentIndex(i);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void ReaderWidget::addDocumentTab(const DocumentInfo& info) {
+    auto* tab = new DocumentTabWidget(info, m_docManager, m_searchService, m_settings, this);
+    tab->setSidebarVisibleState(m_sidebarVisible);
+    connect(tab, &DocumentTabWidget::sidebarToggleRequested,
+            this, &ReaderWidget::sidebarToggleRequested);
+    const QString label = QFileInfo(info.filePath).fileName();
+    const int idx = m_tabs->addTab(tab, label);
+    m_tabs->setTabToolTip(idx, info.filePath);
+    m_tabs->setCurrentIndex(idx);
+    m_emptyState->hide();
+    m_tabs->show();
+    emit tabCountChanged(m_tabs->count());
+}
+
+void ReaderWidget::setSidebarVisibleState(bool visible) {
+    m_sidebarVisible = visible;
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
+            tab->setSidebarVisibleState(visible);
+        }
+    }
+}
+
+void ReaderWidget::applyTheme(AppTheme theme) {
+    for (int i = 0; i < m_tabs->count(); ++i) {
+        if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
+            tab->applyTheme(theme);
+        }
+    }
+}
+
+DocumentTabWidget* ReaderWidget::currentTab() const {
+    return qobject_cast<DocumentTabWidget*>(m_tabs->currentWidget());
+}
+
+int ReaderWidget::tabCount() const {
+    return m_tabs->count();
+}
+
+} // namespace pdfstudio

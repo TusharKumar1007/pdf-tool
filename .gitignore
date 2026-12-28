@@ -1,4 +1,44 @@
+# Python / legacy venv
 venv/
 pdfenv/
 __pycache__/
 *.pyc
+*.pyo
+
+# Build & packaging outputs
+build/
+out/
+dist/
+installer/Output/
+*.exe
+*.dll
+*.lib
+*.pdb
+*.obj
+*.ilk
+*.exp
+*.zip
+*.7z
+*.tgz
+
+# Project-local downloaded SDKs & tools
+deps/
+tools/
+.cache/
+
+# Logs, temp files, local settings & IDE noise
+*.log
+*.tmp
+*.ini
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+CMakeUserPresets.json
+compile_commands.json
+Thumbs.db
+.DS_Store
+
+# Local machine environment inventory (do not publish personal PATH/system details)
+docs/INSTALLATION_MANIFEST.md

@@ -1,0 +1,42 @@
+PDF Studio — Third-Party Software Notices & Licenses
+======================================================
+
+PDF Studio uses the following open-source libraries. Full license texts
+are available at the upstream URLs listed below.
+
+-----------------------------------------------------------------------
+1. Qt 6.8.2 (Qt6Core, Qt6Gui, Qt6Widgets, Qt6Svg, Qt6Network, plugins)
+   License: GNU Lesser General Public License v3.0 (LGPL v3)
+   Website: https://www.qt.io/
+   Source:  https://download.qt.io/archive/qt/6.8/6.8.2/
+   Notice:  Qt 6 libraries are dynamically linked as separate .dll files.
+            Users may replace or relink these DLLs with compatible
+            versions of Qt 6 in accordance with LGPL v3.
+            Full LGPL v3 text: https://www.gnu.org/licenses/lgpl-3.0.txt
+
+-----------------------------------------------------------------------
+2. PDFium (chromium/8230, prebuilt via bblanchon/pdfium-binaries)
+   License: BSD-3-Clause / Apache License 2.0
+   Source:  https://pdfium.googlesource.com/pdfium/
+   Binaries: https://github.com/bblanchon/pdfium-binaries
+
+   Copyright 2014 The PDFium Authors. All rights reserved.
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the conditions of the
+   BSD-3-Clause license are met.
+
+-----------------------------------------------------------------------
+3. QPDF (v11.10.1)
+   License: Apache License 2.0
+   Source:  https://github.com/qpdf/qpdf
+   Copyright (c) 2005-2025 Jay Berkenbilt and Manfred Holger.
+   Licensed under the Apache License, Version 2.0:
+   https://www.apache.org/licenses/LICENSE-2.0
+
+-----------------------------------------------------------------------
+4. spdlog (v1.15.0, header-only)
+   License: MIT License
+   Source:  https://github.com/gabime/spdlog
+   Copyright (c) 2016 Gabi Melman.
+   Licensed under the MIT License:
+   https://opensource.org/licenses/MIT
