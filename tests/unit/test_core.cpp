@@ -1,9 +1,16 @@
 #include "core/FileSafety.hpp"
+#include "core/SingleInstance.hpp"
 #include "engines/pdf/PdfiumEngine.hpp"
 #include "engines/pdf/QpdfEngine.hpp"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
+#include <QThread>
+#include <QUuid>
+#include <atomic>
+#include <thread>
 #include <gtest/gtest.h>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFPageDocumentHelper.hh>
@@ -97,6 +104,62 @@ TEST(PdfEnginesTest, QpdfMergesAndExtractsPagesLosslessly) {
     auto extCount = qpdf.getPageCount(extracted);
     ASSERT_TRUE(extCount.isOk());
     EXPECT_EQ(extCount.value(), 2);
+}
+
+TEST(SingleInstanceTest, ForwardsFilePathsAndActivation) {
+    const QString serverName =
+        QStringLiteral("PdfStudio_Test_%1").arg(QUuid::createUuid().toString(QUuid::Id128));
+
+    if (!QCoreApplication::instance()) {
+        static int argc = 1;
+        static char arg0[] = "PdfStudioTests";
+        static char* argv[] = {arg0, nullptr};
+        static QCoreApplication app(argc, argv);
+        Q_UNUSED(app);
+    }
+
+    pdfstudio::SingleInstance server(serverName);
+    ASSERT_TRUE(server.startServer()) << server.lastError().toStdString();
+
+    QStringList receivedFiles;
+    int activateCount = 0;
+    QObject::connect(&server, &pdfstudio::SingleInstance::filesReceived,
+                     &server, [&](const QStringList& paths) { receivedFiles = paths; });
+    QObject::connect(&server, &pdfstudio::SingleInstance::activateRequested,
+                     &server, [&]() { ++activateCount; });
+
+    pdfstudio::SingleInstance client(serverName);
+    const QStringList expected = {QStringLiteral("C:/Docs/first.pdf"),
+                                  QStringLiteral("C:/Docs/second.pdf")};
+
+    std::atomic<bool> sentFirst{false};
+    std::thread sender1([&]() {
+        sentFirst.store(client.notifyExistingInstance(expected));
+    });
+
+    QElapsedTimer timer;
+    timer.start();
+    while (receivedFiles.isEmpty() && timer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    sender1.join();
+    ASSERT_TRUE(sentFirst.load());
+    EXPECT_EQ(receivedFiles, expected);
+
+    std::atomic<bool> sentSecond{false};
+    std::thread sender2([&]() {
+        sentSecond.store(client.notifyExistingInstance({}));
+    });
+
+    timer.restart();
+    while (activateCount == 0 && timer.elapsed() < 2000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    sender2.join();
+    ASSERT_TRUE(sentSecond.load());
+    EXPECT_EQ(activateCount, 1);
 }
 
 } // namespace

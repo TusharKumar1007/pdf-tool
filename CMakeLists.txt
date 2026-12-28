@@ -25,7 +25,7 @@ endif()
 # Project-local dependencies defaults
 set(PDFAPP_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps" CACHE PATH "Project-local dependencies directory")
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Svg PrintSupport Concurrent)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Svg PrintSupport Concurrent Network)
 find_package(PDFium REQUIRED)
 find_package(QPDF REQUIRED)
 
@@ -44,6 +44,8 @@ add_library(pdfstudio_core STATIC
     src/core/PageRangeParser.hpp
     src/core/PageRangeParser.cpp
     src/core/Result.hpp
+    src/core/SingleInstance.hpp
+    src/core/SingleInstance.cpp
     src/settings/SettingsService.hpp
     src/settings/SettingsService.cpp
     src/engines/pdf/IPdfRenderEngine.hpp
@@ -76,6 +78,7 @@ target_link_libraries(pdfstudio_core PUBLIC
     Qt6::Core
     Qt6::Gui
     Qt6::Concurrent
+    Qt6::Network
     PDFium::PDFium
     QPDF::QPDF
     spdlog_header
