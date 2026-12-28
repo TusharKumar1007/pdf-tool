@@ -9,7 +9,7 @@
 
 #define MyAppName "PDF Studio (32-bit)"
 #define MyAppVersion "2.0.0"
-#define MyAppPublisher "PDF Studio"
+#define MyAppPublisher "Tushar Kumar"
 #define MyAppExeName "PdfStudio.exe"
 #define SourceDir "..\out\PdfStudio-win32-portable"
 
