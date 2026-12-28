@@ -1,1 +1,99 @@
-# pdf-tool
+# PDF Studio
+
+A fast, modern, offline-first desktop PDF productivity application built with **C++20**, **Qt 6 Widgets**, **PDFium**, and **QPDF**.
+
+> **Version:** `v2.0.0` (Windows 10 1809+ / Windows 11 x64)  
+> **Privacy:** 100% offline processing — no uploads, no telemetry, no accounts.
+
+---
+
+## Features
+
+### PDF Reader
+- Multi-tab PDF viewing with drag-and-drop opening and recent documents history
+- **Layouts:** Continuous scrolling, Single Page, and Two Page views
+- **Zoom & Fit:** Zoom In/Out (`Ctrl+Plus`/`Ctrl+Minus`, `Ctrl+Wheel`), persistent **Fit Width** (fits every page to its own width even on mixed portrait/landscape PDFs), and **Fit Page**
+- **Non-destructive Reading Modes:** Light (Original), Dark, and Eye Comfort (warm paper tint) without altering source PDFs
+- **Seamless Backdrop:** Matches active page edge color so dark PDFs render cleanly without glaring side bars
+- **Lazy Async Rendering:** Background PDFium worker, priority queue (Visible > Prefetch > Thumbnail), generation-based cancellation, and configurable byte-budgeted LRU page cache
+- **Lazy Thumbnail Sidebar:** Viewport-driven rendering; select and press `Enter` to jump
+- **Text Search (`Ctrl+F`):** Async word/phrase search, Match Case, Whole Word, match count, `Enter` (next) / `Shift+Enter` (previous), centers exact match rect even at high zoom
+- **Password-Protected PDFs:** Clean password prompt on open
+- **Document Info:** Metadata, PDF version, page count, and file size
+- **UI Themes:** Light Mode, Dark Mode, and Eye Comfort Mode with native DWM dark titlebar
+
+### Essential PDF Tools
+- **Image to PDF:** JPG, JPEG, PNG, BMP, TIFF, WEBP — live cached preview, instant zero-lag rotation, drag-and-drop reordering, A4/A3/Letter/Legal/Original, Auto/Portrait/Landscape, Fit/Fill/Stretch, custom margins (mm), JPEG quality slider, background color, one-image-per-page or 2×2 grid, progress & cancellation, fast lossless JPEG `/DCTDecode` pass-through
+- **Merge PDFs:** Lossless QPDF merge, async page counts & file sizes, first-page preview, drag-and-drop and Up/Down reordering
+- **Split PDF:** Extract pages (`Save As…` prompt), split by custom range groups (`1-3, 5, 8-10`), or split every N pages with configurable filename prefix & overwrite confirmation
+- **Page Organizer:** Custom reflowing thumbnail grid with smooth drag-and-drop auto-scroll, multi-select (`Ctrl+Click` / `Shift+Click`), Move Left/Right, **Move to…** position jump, instant rotate, delete, extract selected, Reset, **Save As…**, and **Save In-Place** (`Ctrl+S` with confirmation)
+- **Lightweight Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Instant snapshot-based undo/redo across **Page Organizer**, **Image to PDF**, and **Merge PDFs**
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+O` | Open PDF (in Reader/Home) or add files to active tool (in PDF Tools) |
+| `Ctrl+W` | Close active PDF tab |
+| `Ctrl+B` | Toggle navigation sidebar |
+| `Ctrl+F` | Find text in document (`Enter`: next, `Shift+Enter`: previous, `Esc`: close) |
+| `Ctrl+S` | Save in place (in Page Organizer, asks confirmation) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (in PDF Tools) |
+| `Left` / `Right` | Previous / Next page (in Reader) |
+| `Enter` | Jump to selected thumbnail page |
+| `Ctrl++` / `Ctrl+−` / `Ctrl+Wheel` | Zoom In / Out |
+| `F11` | Full-screen reading mode |
+
+---
+
+## Tech Stack & Licensing
+
+| Component | Version | License |
+| :--- | :--- | :--- |
+| C++20 (MSVC v143) | VS 2022 Build Tools | — |
+| Qt 6 Widgets / Gui / Core / Svg / PrintSupport | `6.8.2` (dynamically linked) | LGPL v3 |
+| PDFium (rendering & text search) | `chromium/8230` (win-x64, non-V8) | BSD-3-Clause / Apache-2.0 |
+| QPDF (lossless merge/split/rotate/write) | `11.10.1` (msvc64) | Apache-2.0 |
+| spdlog (rotating file logger) | `1.15.0` (header-only) | MIT |
+| GoogleTest (unit/integration tests only) | `1.15.2` | BSD-3-Clause |
+
+See [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) for full redistribution and LGPL v3 compliance notices.
+
+---
+
+## Building From Source (Windows x64)
+
+### Prerequisites
+- Visual Studio 2022 Build Tools (C++ workload + Windows 11 SDK)
+- Project-local tools/dependencies fetched into `tools/` and `deps/` (zero global `PATH` changes):
+  ```powershell
+  pwsh -File scripts/fetch_deps.ps1
+  ```
+  Plus Qt `6.8.2` (`win64_msvc2022_64` with `qtimageformats`) under `deps/qt/6.8.2/msvc2022_64/`.
+
+### Quick Build & Test
+Double-click **`build.bat`** or run:
+```bat
+build.bat release test
+```
+Or directly with PowerShell:
+```powershell
+pwsh -File scripts/build.ps1 -Config release -RunTests
+```
+
+### Packaging (Portable + Installer)
+```powershell
+pwsh -File scripts/package.ps1
+```
+- Portable zip output: `out/PdfStudio-v2.0.0-win64-portable.zip`
+- Inno Setup installer script: `installer/installer.iss` → compiles to **`out/pdf_studio_setup.exe`** (automatically invoked if `ISCC.exe` is installed, or open `installer/installer.iss` in Inno Setup Compiler and press **Compile**).
+
+> **OS Architecture Note:** The `v2.0.0` release builds with official **Qt 6.8.2 x64**, **PDFium win-x64**, and **QPDF msvc64**, targeting **64-bit Windows 10 (1809+) and Windows 11**. A 64-bit executable cannot run on 32-bit Windows; see `installer/installer_x86_legacy_template.iss` for a future separate 32-bit build template.
+
+---
+
+## Legacy Python Prototype
+
+The original Python/PyQt5 prototype is preserved intact on Git tag **`legacy-python-v0`** and under `legacy/`.

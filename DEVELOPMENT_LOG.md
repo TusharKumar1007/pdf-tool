@@ -1,0 +1,136 @@
+# Development Log
+
+Chronological engineering log documenting audits, decisions, milestones, and test results.
+
+---
+
+## 2026-12-27 — Stage 0: Research, Audit & Architecture
+
+### Completed
+- Inspected repository `https://github.com/TusharKumar1007/pdf-tool.git` (branch `gui_start`, commit `bb5c6bde80defb32f7ac9fc19ecb5ac3b7f50836`).
+- Audited `pdf.py` (260 lines, procedural PyQt5 + PyMuPDF + PyPDF2), `requirements.txt`, `icon.ico`, `pdf_svg.svg`, `README.md`, and `.gitignore`.
+- Identified key defects in prototype:
+  - Synchronous UI-thread PDF rendering and manipulation.
+  - Upfront rendering of all pages with no virtualization or cache.
+  - Hardcoded white card style breaking Dark Mode.
+  - Deprecated `PyPDF2` dependency and AGPLv3-licensed `PyMuPDF`.
+  - 32-bit Python 3.10 virtual environment (`pdfenv`).
+  - Missing overwrite protection and minimal error handling.
+- Audited local Windows 11 Pro x64 toolchain:
+  - Available: `git`, Python 3.11.7 (system), Python 3.10.11 32-bit (`pdfenv`), `rustc 1.85.0` / `cargo`, `dotnet` runtime (no SDK).
+  - Missing on PATH: `cmake`, `ninja`, MSVC `cl.exe`, `g++`, `vcpkg`, `qmake6` (`C:\Qt` not present).
+- Verified licensing and OS support for candidate stacks:
+  - Confirmed **Qt 6** requires **Windows 10 (1809+)**; Windows 8.1 is not officially supported.
+  - Confirmed **Qt 6 LGPL v3** is commercial-safe with dynamic linking.
+  - Confirmed **PDFium (BSD-3-Clause/Apache-2.0)** and **QPDF (Apache-2.0)** avoid AGPLv3/GPL copyleft restrictions of MuPDF/Poppler.
+- Selected recommended primary stack: **C++20 + Qt 6 (Widgets) + CMake + PDFium + QPDF**.
+- Created Stage 0 documentation suite:
+  - `PROJECT_PLAN.md`
+  - `ARCHITECTURE.md`
+  - `COMPATIBILITY.md`
+  - `TECHNOLOGY_COMPARISON.md`
+  - `ROADMAP.md`
+  - `DEVELOPMENT_LOG.md`
+
+### Decisions Pending User Approval
+1. Approve **C++20 + Qt 6 (Widgets) + CMake + PDFium + QPDF** as the Stage 1 stack.
+2. Confirm Windows 10 (1809+) / Windows 11 x64 as the primary Stage 1 release target (leaving Windows 8.1 as an optional future legacy branch if needed).
+3. Confirm moving original `pdf.py` to `legacy/` (or tagging `legacy-python-v0`) when Stage 1 begins.
+
+---
+
+## 2026-12-27 — Environment Setup & Stage 1 (Phases 1–3) Foundation
+
+### Git Preservation
+- Created annotated tag `legacy-python-v0` at original commit `bb5c6bde80defb32f7ac9fc19ecb5ac3b7f50836`.
+- Preserved original Python prototype files under `legacy/`.
+- Created and switched to development branch `cpp-stage1`.
+
+### Environment Installed (Zero Global PATH Changes)
+- **Shared (Approved):** Visual Studio 2022 Build Tools `17.14.47` (MSVC `14.44.35207`, Windows SDK `10.0.26100.0`).
+- **Project-local (`tools/` & `deps/`):**
+  - CMake `3.31.6` (SHA256 verified)
+  - Ninja `1.12.1`
+  - Qt `6.8.2` (`win64_msvc2022_64`: `qtbase`, `qtsvg`, `qtimageformats`, `qttools`)
+  - PDFium `chromium/8230` (win-x64, non-V8, BSD-3-Clause/Apache-2.0)
+  - QPDF `11.10.1` (msvc64, Apache-2.0, SHA256 verified)
+  - spdlog `1.15.0` (MIT, header-only)
+  - GoogleTest `1.15.2` (BSD-3-Clause, test-only)
+- Recorded all exact SHA256 hashes, paths, and uninstall steps in `docs/INSTALLATION_MANIFEST.md`.
+- Verified `scripts/cleanup-development-environment.ps1` in dry-run preview mode.
+
+### Stage 1 Code Implemented
+- **Phase 1 (Shell & Foundation):** CMake + Ninja presets (`CMP0141` + `/Z7` embedded debug info), `AppPaths`, `Logger` (`spdlog` rotating file), `FileSafety` (atomic temp write + source overwrite protection), `SettingsService` (`QSettings` INI), `ThemeService` (Light / Dark / Eye Comfort + Win32 DWM dark titlebar), `MainWindow`, `SidebarWidget`, `HomeWidget` (recent docs, drag-and-drop), `SettingsWidget`, `ToastBanner`.
+- **Phase 2 (PDFium Reader Core):** Thread-serialized `PdfiumEngine` (separate from lossless `QpdfEngine`), `PageCache` (thread-safe byte-budgeted LRU), `RenderQueue` (priority: Visible > Prefetch > Thumbnail + generation-based cancellation), `DocumentManager` background worker thread, `PdfViewport` (continuous/single/two-page, zoom, fit width/page, Ctrl+wheel), lazy `ThumbnailPanel`.
+- **Phase 3 (Reading Modes, Search, Tabs):** Non-destructive Reading Modes (Light / Dark / Eye Comfort), async text extraction & search (`SearchService`, `SearchBar` with `Ctrl+F`, case-sensitive, whole-word, match count, prev/next, yellow/orange highlights), multi-document tabs (`ReaderWidget` / `DocumentTabWidget`), document info dialog, `F11` full-screen, password-protected PDF prompt.
+
+### Build & Test Verification (`Release` x64)
+- **Executable built & deployed:** `build/release/PdfStudio.exe` (Qt 6 + `qjpeg`/`qwebp`/`qtiff`/`qsvg`/`qico` + `pdfium.dll` + `qpdf29.dll` deployed via `windeployqt`).
+- **Compiler result:** Zero errors, zero warnings (`/W4`).
+- **GoogleTest (`ctest --output-on-failure`):** **7 / 7 passed (100%, 1.47s)**
+  - `FileSafetyTest.RejectsMissingInputFile` — PASS
+  - `FileSafetyTest.ProtectsOriginalSourceFromOverwrite` — PASS
+  - `PdfEnginesTest.PdfiumOpensAndRendersGeneratedPdf` — PASS
+  - `PdfEnginesTest.PdfiumRejectsCorruptFileGracefully` — PASS
+  - `PdfEnginesTest.QpdfMergesAndExtractsPagesLosslessly` — PASS
+  - `PageCacheTest.EnforcesByteBudgetAndLruOrder` — PASS
+  - `RenderQueueTest.PrioritizesVisibleOverThumbnailAndDropsStale` — PASS
+
+### UI Polish & Bug Fixes
+- Added collapsible navigation sidebar (`◀` in sidebar header, `☰` toggle in Reader toolbar synced across tabs, fallback `Show Sidebar` reveal bar on Home/Settings or when last tab closes, `Ctrl+B` shortcut). Rebuilt `Release` x64 (0 errors, 0 warnings); **7/7 GoogleTest passed (0.78s)**.
+- Replaced Unicode symbol buttons with a custom high-DPI, theme-tinted inline SVG icon system (`src/ui/Icons.hpp/.cpp`). Modernized `ThemeService`, `SidebarWidget`, `DocumentTabWidget` (48px grouped toolbar with vertical dividers and ghost icon buttons), `SearchBar`, `ThumbnailPanel`, `HomeWidget`, `SettingsWidget`, and `ToastBanner`. Live icon re-tinting wired across Light / Dark / Eye Comfort themes. Rebuilt `Release` x64 (0 errors, 0 warnings); **7/7 GoogleTest passed (0.70s)**.
+- Fixed duplicate-tab bug on recent document double-click (`HomeWidget` fired both `itemDoubleClicked` and `itemActivated`; removed duplicate signal + added `m_openingPaths` in-flight guard and post-open dedupe in `MainWindow`). Rebuilt `Release` x64 (0 errors, 0 warnings); **7/7 GoogleTest passed (0.76s)**.
+
+### Stage 1 PDF Tools Implemented
+- **`PageRangeParser` (`src/core/PageRangeParser.hpp/.cpp`):** Validates single pages, ranges (`1-3, 5, 8-10`), and every-N chunking.
+- **`ImageToPdfWriter` (`src/engines/image/ImageToPdfWriter.hpp/.cpp`):** Qt ImageIO (JPG/JPEG/PNG/BMP/TIFF/WEBP, EXIF auto-transform) + fast lossless `/DCTDecode` JPEG pass-through + QPDF + atomic temp writes + cancellation + progress callback.
+- **`ToolsHubWidget` (`src/modules/tools/ToolsHubWidget.hpp/.cpp`):** Added **PDF Tools** sidebar navigation item and **Quick Tools** buttons on Home.
+  - **Image to PDF (`ImageToPdfWidget`):** Thumbnail queue with drag-and-drop reorder, live preview + dimensions/format/size metadata, rotate CW/CCW, A4/A3/Letter/Legal/Original, Auto/Portrait/Landscape, Fit/Fill/Stretch, custom margins (mm), quality slider, background color picker, one-image-per-page or 2×2 grid mode, progress & cancel.
+  - **Merge PDFs (`MergePdfWidget`):** Multi-PDF queue, async page count & first-page preview, drag-and-drop + Up/Down reorder, lossless QPDF merge.
+  - **Split PDF (`SplitPdfWidget`):** Extract pages, split by range group, or split every N pages into chosen output folder.
+  - **Page Organizer (`PageOrganizerWidget`):** Visual thumbnail grid (async PDFium renders), multi-select, drag-and-drop reorder, rotate CW/CCW, delete, extract selected, reset, Save As New PDF (never overwrites source).
+- **Tests (`ctest --output-on-failure`):** **13 / 13 passed (100%, 1.73s)** — added `PageRangeParserTest` (3) and `ImageToPdfTest` (3).
+- **Measured Benchmarks (`build/release/PdfStudioBench.exe`):**
+  - Image-to-PDF (10× 1200×1600 JPG): **236.1 ms**
+  - QPDF Merge (20 pages): **29.5 ms**
+  - QPDF Split/Rotate (4 pages): **28.6 ms**
+  - PDFium Open (20-page PDF): **3.24 ms**
+  - PDFium First Page Render (100%): **29.26 ms**
+  - PDFium 10 Thumbnails (0.22×): **21.37 ms**
+  - Peak Working Set: **32.36 MB**
+
+### Stage 1 Polish & Bug Fixes (From User Screenshots)
+- Fixed shaded background boxes behind labels/checkboxes/radios (`QLabel, QCheckBox, QRadioButton, QGroupBox { background-color: transparent; }`).
+- Embedded crisp theme-aware SVG icons (`chevron_down`, `chevron_up`, `check_white`) for `QComboBox`, `QSpinBox`, `QDoubleSpinBox`, and `QCheckBox`/`QRadioButton`. Added accent-tinted `SecondaryButton` style with proper margins for **Browse…** buttons.
+- Fixed orphaned `.tmp` file leaks in `FileSafety::atomicReplace()` (always removes temp file on failure).
+- Added **`Ctrl+W`** shortcut to close the active PDF tab and release file locks immediately.
+- Added open-in-Reader checks across all 4 PDF tools (`ImageToPdf`, `Merge`, `Split`, `PageOrganizer`) with clear error messages telling the user to close the tab (`Ctrl+W`) or choose a new filename.
+- Fixed **Image to PDF** rotation lag/glitches by caching bounded preview (≤1400 px) and thumbnail (≤120 px) bitmaps in memory for instant rotation; fixed filename clipping with no horizontal scrollbar.
+- Upgraded **Split PDF**: Extract mode opens a **Save As** dialog; multi-file modes added a **Filename prefix** field and confirm before overwriting existing files.
+- Fixed **Page Organizer** drag-and-drop: added custom reflowing `OrganizerGridWidget` (snaps single or multi-selected dragged pages cleanly into the grid instead of floating away), sequential **`1 · Page X`** position labels, **◀ / ▶** move buttons, instant cached rotation, and drag-a-PDF-to-open.
+- Replaced square-ish CSS radio button borders with crisp anti-aliased embedded SVG radio indicators (`radio_off_*` / `radio_on_*` for Light, Dark, Eye Comfort).
+- Upgraded `OrganizerGridWidget` with explicit custom `QDrag` (`application/x-pdfstudio-organizer-pages`), multi-page count badge, and live vertical insertion bar — fixes Qt `IconMode` `⊘` disabled drop cursor permanently.
+- Updated `PdfViewport::paintEvent()` to sample the active rendered page's corner color so dark PDFs sit seamlessly on pure dark/black backgrounds with zero bright side bars.
+- Added smooth edge auto-scroll (`QTimer`, 68px edge zone, proportional speed) while dragging pages in `OrganizerGridWidget`, plus a **Move to…** toolbar button for instant jumps on large PDFs.
+- Fixed `PdfViewport::setSearchMatches()` to scroll both vertically and horizontally to center the exact active match rect (even at 200%+ zoom) with a crisp orange outline around the active match; widened the layout dropdown so `Continuous` no longer truncates.
+- Fixed left `ThumbnailPanel` horizontal clipping (`210px` width, `164×200` items, `ScrollBarAlwaysOff`) and wired `itemActivated` so pressing **Enter** jumps to the selected thumbnail page.
+- Added **`Left` / `Right` arrow** shortcuts for previous/next page in Reader (ignored while typing inside inputs).
+- Made **`Ctrl+O`** context-aware inside **PDF Tools** (Image to PDF → Add Images, Merge → Add PDFs, Split → Choose PDF, Page Organizer → Open PDF; elsewhere opens in Reader).
+- Installed global `NoFocusRectStyle` (`QProxyStyle` suppressing `PE_FrameFocusRect`) in `ThemeService.cpp` + `outline: none` + `Qt::NoFocus` on sidebar nav buttons to eliminate dotted focus boxes app-wide.
+- Upgraded `PdfViewport` with persistent `FitMode` (`Manual` / `FitWidth` / `FitPage`) and per-page zoom computation so every page (including mixed portrait/landscape PDFs) fits its own exact width/height automatically in Continuous, Single Page, and Two Page views.
+- Added **Save In-Place** (`Save` button + **`Ctrl+S`** shortcut) to **Page Organizer** with explicit confirmation dialog (default Cancel), atomic temp write (`allowInPlace=true` only after confirmation), and automatic Reader tab close/reload when open.
+- Fixed **`Shift+Enter`** in `SearchBar` (checks `Qt::ShiftModifier` on `returnPressed` to step to previous match instead of next).
+- Added lightweight header-only **`UndoStack<State>`** (`src/core/UndoStack.hpp`, 50-step cap, zero bitmap duplication, `<1 ms`) + crisp **Undo / Redo** SVG icons and **`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`** shortcuts in **Page Organizer**, **Image to PDF**, and **Merge PDFs**.
+- Rebuilt `Release` x64 (0 errors, 0 warnings); **14 / 14 GoogleTest passed (1.88s)** (added `UndoStackTest`).
+
+### Release `v2.0.0` Packaging & GitHub Hygiene
+- Bumped application version to **`2.0.0`** across `CMakeLists.txt`, `src/main.cpp`, `SidebarWidget`, and `SettingsWidget`.
+- Updated `README.md` (features, shortcuts, build/packaging instructions, licensing, OS architecture note).
+- Hardened `.gitignore` (excludes `build/`, `out/`, `deps/`, `tools/`, `.cache/`, `pdfenv/`, `docs/INSTALLATION_MANIFEST.md`, logs, temp files, binaries, archives).
+- Privacy audit confirmed zero personal local paths/usernames will be pushed to GitHub.
+- Added `THIRD_PARTY_LICENSES.txt` (Qt 6 LGPL v3, PDFium BSD-3/Apache-2.0, QPDF Apache-2.0, spdlog MIT).
+- Added `build.bat`, `scripts/package.ps1`, `installer/installer.iss` (`pdf_studio_setup.exe` for Windows 10 1809+ / 11 x64), and `installer/installer_x86_legacy_template.iss` (template for future separate 32-bit build).
+
+### Next Step (Awaiting User Testing & Approval)
+- User tests the full Stage 1 suite in `build/release/PdfStudio.exe` (Reader + Image-to-PDF + Merge + Split + Page Organizer).
+- Upon approval, either finish Stage 1 distribution packaging (Inno Setup + `THIRD_PARTY_LICENSES.txt`) or begin **Stage 2 — Everyday PDF Productivity**.
