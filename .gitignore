@@ -39,6 +39,7 @@ CMakeUserPresets.json
 compile_commands.json
 Thumbs.db
 .DS_Store
+assets/icons/pdf-studio-brand-kit/README.md
 
 # Local machine environment inventory (do not publish personal PATH/system details)
 docs/INSTALLATION_MANIFEST.md

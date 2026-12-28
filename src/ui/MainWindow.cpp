@@ -27,7 +27,7 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     setWindowTitle("PDF Studio");
     setWindowIcon(QIcon(":/icons/app.ico"));
     resize(1280, 820);
-    setMinimumSize(860, 560);
+    setMinimumSize(700, 480);
     setAcceptDrops(true);
 
     const size_t cacheBytes = static_cast<size_t>(m_settings->maxCacheMB()) * 1024ULL * 1024ULL;
@@ -61,15 +61,20 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     rightLayout->addWidget(m_toast);
 
     m_stack = new QStackedWidget(rightContainer);
+    m_stack->setMinimumSize(0, 0);
     m_homeWidget = new HomeWidget(m_settings, m_stack);
     m_readerWidget = new ReaderWidget(m_docManager, m_searchService, m_settings, m_stack);
     m_toolsWidget = new ToolsHubWidget(m_docManager, m_settings, m_stack);
     m_settingsWidget = new SettingsWidget(m_settings, m_stack);
 
-    m_stack->addWidget(m_homeWidget);
-    m_stack->addWidget(m_readerWidget);
-    m_stack->addWidget(m_toolsWidget);
-    m_stack->addWidget(m_settingsWidget);
+    for (QWidget* page : {static_cast<QWidget*>(m_homeWidget),
+                          static_cast<QWidget*>(m_readerWidget),
+                          static_cast<QWidget*>(m_toolsWidget),
+                          static_cast<QWidget*>(m_settingsWidget)}) {
+        page->setMinimumSize(0, 0);
+        page->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+        m_stack->addWidget(page);
+    }
     rightLayout->addWidget(m_stack, 1);
 
     rootLayout->addWidget(rightContainer, 1);

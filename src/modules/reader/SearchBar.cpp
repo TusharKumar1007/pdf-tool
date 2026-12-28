@@ -22,7 +22,7 @@ SearchBar::SearchBar(QWidget* parent) : QWidget(parent) {
 
     m_input = new QLineEdit(this);
     m_input->setPlaceholderText("Find in document…");
-    m_input->setMinimumWidth(240);
+    m_input->setMinimumWidth(130);
     m_input->setMaximumWidth(340);
 
     m_caseCheck = new QCheckBox("Match case", this);

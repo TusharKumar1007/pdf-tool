@@ -6,6 +6,7 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QMessageBox>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -164,13 +165,21 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     tb->addWidget(m_findBtn);
     tb->addWidget(m_infoBtn);
 
-    root->addWidget(toolbar);
+    auto* toolbarScroll = new QScrollArea(this);
+    toolbarScroll->setWidgetResizable(true);
+    toolbarScroll->setFrameShape(QFrame::NoFrame);
+    toolbarScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    toolbarScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    toolbarScroll->setFixedHeight(48);
+    toolbarScroll->setWidget(toolbar);
+    root->addWidget(toolbarScroll);
 
     m_searchBar = new SearchBar(this);
     root->addWidget(m_searchBar);
 
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->setHandleWidth(1);
+    splitter->setChildrenCollapsible(true);
     m_thumbs = new ThumbnailPanel(docManager, splitter);
     m_viewport = new PdfViewport(docManager, splitter);
     splitter->addWidget(m_thumbs);

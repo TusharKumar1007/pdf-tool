@@ -127,6 +127,10 @@ add_executable(PdfStudio WIN32
     assets/resources.qrc
 )
 
+if(WIN32)
+    target_sources(PdfStudio PRIVATE assets/app.rc)
+endif()
+
 target_link_libraries(PdfStudio PRIVATE
     pdfstudio_core
     Qt6::Widgets

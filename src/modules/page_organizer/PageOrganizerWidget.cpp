@@ -15,6 +15,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QPixmap>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
 #include <QTransform>
@@ -388,7 +389,14 @@ PageOrganizerWidget::PageOrganizerWidget(DocumentManager* docManager, SettingsSe
     hl->addSpacing(4);
     hl->addWidget(m_saveInPlaceBtn);
     hl->addWidget(m_saveBtn);
-    root->addWidget(header);
+    auto* headerScroll = new QScrollArea(this);
+    headerScroll->setWidgetResizable(true);
+    headerScroll->setFrameShape(QFrame::NoFrame);
+    headerScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    headerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    headerScroll->setFixedHeight(52);
+    headerScroll->setWidget(header);
+    root->addWidget(headerScroll);
 
     auto* subBar = new QHBoxLayout();
     subBar->setContentsMargins(20, 10, 20, 6);

@@ -148,7 +148,8 @@ MergePdfWidget::MergePdfWidget(DocumentManager* docManager, SettingsService* set
     // Right preview panel
     auto* prevCard = new QFrame(this);
     prevCard->setObjectName("Card");
-    prevCard->setFixedWidth(300);
+    prevCard->setMinimumWidth(180);
+    prevCard->setMaximumWidth(300);
     auto* pl = new QVBoxLayout(prevCard);
     pl->setContentsMargins(16, 16, 16, 14);
     pl->setSpacing(10);

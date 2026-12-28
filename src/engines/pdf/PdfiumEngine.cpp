@@ -247,6 +247,50 @@ Result<QString> PdfiumEngine::extractPageText(uint64_t docId, int pageIndex) {
     return Result<QString>::ok(std::move(result));
 }
 
+namespace {
+QVector<QRectF> mergeSameLineRects(const QVector<QRectF>& rawRects) {
+    if (rawRects.size() <= 1) {
+        return rawRects;
+    }
+    // Normalize each PDF-space rect so left <= right and top <= bottom numerically
+    QVector<QRectF> sorted;
+    sorted.reserve(rawRects.size());
+    for (const QRectF& r : rawRects) {
+        const double l = std::min(r.left(), r.right());
+        const double ri = std::max(r.left(), r.right());
+        const double b = std::min(r.top(), r.bottom());
+        const double t = std::max(r.top(), r.bottom());
+        if ((ri - l) > 0.01 && (t - b) > 0.01) {
+            sorted.append(QRectF(QPointF(l, b), QPointF(ri, t)));
+        }
+    }
+    if (sorted.size() <= 1) {
+        return sorted;
+    }
+
+    QVector<QRectF> merged;
+    merged.reserve(sorted.size());
+    merged.append(sorted.first());
+    for (int i = 1; i < sorted.size(); ++i) {
+        QRectF& cur = merged.last();
+        const QRectF& next = sorted[i];
+        const double minH = std::max(1.0, std::min(std::abs(cur.height()), std::abs(next.height())));
+        const double curMidY = (cur.top() + cur.bottom()) * 0.5;
+        const double nextMidY = (next.top() + next.bottom()) * 0.5;
+        const bool sameLine = std::abs(curMidY - nextMidY) <= (minH * 0.65);
+        const double hGap = next.left() - cur.right();
+        if (sameLine && hGap <= (minH * 0.9) && (cur.left() - next.right()) <= (minH * 0.9)) {
+            cur = QRectF(
+                QPointF(std::min(cur.left(), next.left()), std::min(cur.top(), next.top())),
+                QPointF(std::max(cur.right(), next.right()), std::max(cur.bottom(), next.bottom())));
+        } else {
+            merged.append(next);
+        }
+    }
+    return merged;
+}
+} // namespace
+
 Result<QVector<SearchMatch>> PdfiumEngine::searchText(uint64_t docId,
                                                       const QString& query,
                                                       const SearchOptions& options) {
@@ -299,13 +343,15 @@ Result<QVector<SearchMatch>> PdfiumEngine::searchText(uint64_t docId,
                 match.charCount = count;
 
                 const int rectCount = FPDFText_CountRects(textPage, idx, count);
-                match.pageRects.reserve(std::max(0, rectCount));
+                QVector<QRectF> rawRects;
+                rawRects.reserve(std::max(0, rectCount));
                 for (int r = 0; r < rectCount; ++r) {
                     double left = 0, top = 0, right = 0, bottom = 0;
                     if (FPDFText_GetRect(textPage, r, &left, &top, &right, &bottom)) {
-                        match.pageRects.append(QRectF(QPointF(left, bottom), QPointF(right, top)));
+                        rawRects.append(QRectF(QPointF(left, bottom), QPointF(right, top)));
                     }
                 }
+                match.pageRects = mergeSameLineRects(rawRects);
 
                 // Short snippet around match
                 const int snipStart = std::max(0, idx - 24);

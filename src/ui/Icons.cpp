@@ -23,9 +23,9 @@ const char* svgBodyFor(IconId id) {
         )";
     case IconId::BookOpen:
         return R"(
-            <path d="M12 6.5C10.5 5 8 4.5 4 4.5v13c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-13c-4 0-6.5.5-8 2Z"
-                  stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
-            <path d="M12 6.5v13" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+            <path d="M12 5c-4-2-7-1-9 1v13c3-2 6-2 9 0 3-2 6-2 9 0V6c-2-2-5-3-9-1Z"
+                  stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <path d="M12 5v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
         )";
     case IconId::Settings:
         return R"(
@@ -116,17 +116,16 @@ const char* svgBodyFor(IconId id) {
         )";
     case IconId::Image:
         return R"(
-            <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" stroke="currentColor" stroke-width="1.7" fill="none"/>
-            <circle cx="9" cy="9.5" r="1.6" fill="currentColor"/>
-            <path d="m4.5 17 4.8-4.5 3.4 3.2 3-2.7 3.8 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/>
+            <circle cx="8" cy="9" r="1.5" fill="currentColor"/>
+            <path d="m4 17 5-5 3 3 3-4 5 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
         )";
     case IconId::Merge:
         return R"(
-            <circle cx="6" cy="6" r="2.2" stroke="currentColor" stroke-width="1.7" fill="none"/>
-            <circle cx="6" cy="18" r="2.2" stroke="currentColor" stroke-width="1.7" fill="none"/>
-            <circle cx="18" cy="12" r="2.2" stroke="currentColor" stroke-width="1.7" fill="none"/>
-            <path d="M8.2 6h2.3a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H8.2M13.5 12h2.3"
-                  stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/>
+            <rect x="3" y="3" width="11" height="14" rx="1.5" stroke="currentColor" stroke-width="1.8" fill="none"/>
+            <path d="M7 7h3M7 10h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <rect x="10" y="8" width="11" height="13" rx="1.5" stroke="currentColor" stroke-width="1.8" fill="none"/>
+            <path d="M14 12h3M14 15h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
         )";
     case IconId::Split:
         return R"(

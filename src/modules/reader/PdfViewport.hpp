@@ -6,6 +6,7 @@
 
 #include <QAbstractScrollArea>
 #include <QRectF>
+#include <QTimer>
 #include <QVector>
 
 namespace pdfstudio {
@@ -90,6 +91,7 @@ private:
 
     QVector<SearchMatch> m_searchMatches;
     int m_activeMatchIndex = -1;
+    QTimer m_resizeRenderTimer;
 
     static constexpr double kPageGap = 18.0;
     static constexpr double kMargin = 24.0;

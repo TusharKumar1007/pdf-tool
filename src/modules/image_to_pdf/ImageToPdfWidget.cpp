@@ -13,8 +13,10 @@
 #include <QImageReader>
 #include <QMetaObject>
 #include <QMimeData>
+#include <QPainter>
 #include <QPixmap>
 #include <QResizeEvent>
+#include <QScrollArea>
 #include <QTransform>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -23,6 +25,57 @@
 namespace pdfstudio {
 
 namespace {
+
+/**
+ * Custom anti-aliased slider with a perfectly round thumb at every DPI.
+ * Avoids Qt QSS sub-control clipping that makes QSlider handles look square.
+ */
+class RoundSlider : public QSlider {
+public:
+    explicit RoundSlider(Qt::Orientation orientation, QWidget* parent = nullptr)
+        : QSlider(orientation, parent) {
+        setMinimumHeight(24);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+    QColor trackColor = QColor("#2E323C");
+    QColor fillColor = QColor("#4C8DFF");
+    QColor thumbBorder = QColor("#1D1F24");
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        constexpr qreal kTrackH = 5.0;
+        constexpr qreal kRadius = 7.5;
+        const qreal cy = height() * 0.5;
+        const qreal left = kRadius + 2.0;
+        const qreal right = width() - kRadius - 2.0;
+        const qreal span = std::max<qreal>(1.0, right - left);
+
+        const qreal t = (maximum() > minimum())
+            ? static_cast<qreal>(value() - minimum()) / static_cast<qreal>(maximum() - minimum())
+            : 0.0;
+        const qreal thumbX = left + t * span;
+
+        // Track background
+        p.setPen(Qt::NoPen);
+        p.setBrush(trackColor);
+        p.drawRoundedRect(QRectF(left, cy - kTrackH * 0.5, span, kTrackH), kTrackH * 0.5, kTrackH * 0.5);
+
+        // Filled active portion
+        p.setBrush(fillColor);
+        p.drawRoundedRect(QRectF(left, cy - kTrackH * 0.5, std::max<qreal>(0.0, thumbX - left), kTrackH),
+                          kTrackH * 0.5, kTrackH * 0.5);
+
+        // Crisp round thumb
+        p.setPen(QPen(thumbBorder, 2.0));
+        p.setBrush(fillColor);
+        p.drawEllipse(QPointF(thumbX, cy), kRadius, kRadius);
+    }
+};
+
 constexpr int kRolePath = Qt::UserRole;
 constexpr int kRoleRotation = Qt::UserRole + 1;
 constexpr int kRoleWidth = Qt::UserRole + 2;
@@ -135,12 +188,19 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
     hl->addWidget(m_clearBtn);
     hl->addSpacing(6);
     hl->addWidget(m_addBtn);
-    root->addWidget(header);
+    auto* headerScroll = new QScrollArea(this);
+    headerScroll->setWidgetResizable(true);
+    headerScroll->setFrameShape(QFrame::NoFrame);
+    headerScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    headerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    headerScroll->setFixedHeight(52);
+    headerScroll->setWidget(header);
+    root->addWidget(headerScroll);
 
     // Body: Left thumbnail queue | Center large preview | Right config panel
     auto* body = new QHBoxLayout();
     body->setContentsMargins(16, 16, 16, 16);
-    body->setSpacing(16);
+    body->setSpacing(14);
 
     auto* leftCol = new QVBoxLayout();
     leftCol->setSpacing(8);
@@ -150,7 +210,8 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
 
     m_list = new QListWidget(this);
     m_list->setObjectName("RecentList");
-    m_list->setFixedWidth(266);
+    m_list->setMinimumWidth(190);
+    m_list->setMaximumWidth(266);
     m_list->setIconSize(QSize(56, 56));
     m_list->setSpacing(4);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -174,7 +235,7 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
     m_previewLabel = new QLabel("Add JPG, PNG, BMP, TIFF, or WEBP images to preview them here.", previewCard);
     m_previewLabel->setObjectName("SecondaryText");
     m_previewLabel->setAlignment(Qt::AlignCenter);
-    m_previewLabel->setMinimumSize(280, 280);
+    m_previewLabel->setMinimumSize(140, 140);
     m_previewLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
 
     m_metaLabel = new QLabel("", previewCard);
@@ -190,7 +251,8 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
     // Right: PDF configuration panel
     auto* cfgCard = new QFrame(this);
     cfgCard->setObjectName("Card");
-    cfgCard->setFixedWidth(296);
+    cfgCard->setMinimumWidth(256);
+    cfgCard->setMaximumWidth(316);
     auto* cfgRoot = new QVBoxLayout(cfgCard);
     cfgRoot->setContentsMargins(20, 20, 20, 20);
     cfgRoot->setSpacing(14);
@@ -206,6 +268,7 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
 
     m_pageSizeCombo = new QComboBox(cfgCard);
     m_pageSizeCombo->addItems({"A4 (210×297 mm)", "A3 (297×420 mm)", "Letter (8.5×11 in)", "Legal (8.5×14 in)", "Original size"});
+    m_pageSizeCombo->setMinimumWidth(168);
     form->addRow("Page size:", m_pageSizeCombo);
 
     m_orientCombo = new QComboBox(cfgCard);
@@ -226,7 +289,7 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
 
     auto* qRow = new QHBoxLayout();
     qRow->setSpacing(8);
-    m_qualitySlider = new QSlider(Qt::Horizontal, cfgCard);
+    m_qualitySlider = new RoundSlider(Qt::Horizontal, cfgCard);
     m_qualitySlider->setRange(30, 100);
     m_qualitySlider->setValue(88);
     m_qualityLabel = new QLabel("88%", cfgCard);
@@ -344,6 +407,12 @@ void ImageToPdfWidget::applyTheme(AppTheme theme) {
     m_rotRightBtn->setIcon(Icons::get(IconId::RotateCw, p.textPrimary, 16));
     m_removeBtn->setIcon(Icons::get(IconId::Trash, p.danger, 16));
     m_clearBtn->setIcon(Icons::get(IconId::Close, p.textSecondary, 14));
+    if (auto* rs = dynamic_cast<RoundSlider*>(m_qualitySlider)) {
+        rs->trackColor = p.border;
+        rs->fillColor = p.accent;
+        rs->thumbBorder = p.surfaceBg;
+        rs->update();
+    }
 }
 
 bool ImageToPdfWidget::isSupportedImageFile(const QString& path) {

@@ -131,6 +131,12 @@ Chronological engineering log documenting audits, decisions, milestones, and tes
 - Added `THIRD_PARTY_LICENSES.txt` (Qt 6 LGPL v3, PDFium BSD-3/Apache-2.0, QPDF Apache-2.0, spdlog MIT).
 - Added `build.bat`, `scripts/package.ps1`, `installer/installer.iss` (`pdf_studio_setup.exe` for Windows 10 1809+ / 11 x64), and `installer/installer_x86_legacy_template.iss` (template for future separate 32-bit build).
 
+### Post-Release Polish (v2.0.0 Fixes)
+- Fixed jagged per-character search highlight boxes by adding `mergeSameLineRects()` in `PdfiumEngine::searchText()` and switching `PdfViewport` to smooth borderless rounded highlights (`CompositionMode_Multiply` on light pages so text remains crisp and readable; translucent amber on dark pages).
+- Fixed window resizing locks and layout breaks: lowered `MainWindow` minimum size to `700×480`, set `QSizePolicy::Ignored` + `minimumSize(0, 0)` on `QStackedWidget` pages, wrapped dense toolbars (`DocumentTabWidget`, `PageOrganizerWidget`, `ImageToPdfWidget`) in frameless horizontal `QScrollArea`s, relaxed rigid panel widths (`ImageToPdf`, `Merge`, `Split`), made `QSplitter` collapsible, shrunk `SearchBar` min width, and added a 120 ms debounced resize re-render timer in `PdfViewport`.
+- Rebuilt `Release` x64 (0 errors, 0 warnings); **14 / 14 GoogleTest passed (1.03s)**. Regenerated `out/PdfStudio-win64-portable.zip`.
+- Integrated `pdf-studio-brand-kit`: built multi-resolution `assets/icons/app.ico` (7 sizes: `16`–`256` px, 30.9 KB), embedded PE icon + Windows VersionInfo (`v2.0.0.0`) directly into `PdfStudio.exe` via `assets/app.rc`, wired full-color `brand_mark.png` in `SidebarWidget`, and updated feature icons (`Reader`, `Image to PDF`, `Merge`, `Split`, `Organize`) in `Icons.cpp` with matching brand-kit SVG geometry. Rebuilt `Release` x64 (0 errors, 0 warnings); **14 / 14 GoogleTest passed (1.79s)**; repackaged `out/PdfStudio-win64-portable.zip`.
+
 ### Next Step (Awaiting User Testing & Approval)
 - User tests the full Stage 1 suite in `build/release/PdfStudio.exe` (Reader + Image-to-PDF + Merge + Split + Page Organizer).
 - Upon approval, either finish Stage 1 distribution packaging (Inno Setup + `THIRD_PARTY_LICENSES.txt`) or begin **Stage 2 — Everyday PDF Productivity**.

@@ -103,7 +103,12 @@ void SidebarWidget::setActivePage(NavPage page) {
 
 void SidebarWidget::applyTheme(AppTheme theme) {
     const ThemePalette p = ThemeService::paletteFor(theme);
-    m_brandIcon->setPixmap(Icons::get(IconId::BrandPdf, p.accent, 22).pixmap(22, 22));
+    const QPixmap brandPm(":/icons/brand_mark.png");
+    if (!brandPm.isNull()) {
+        m_brandIcon->setPixmap(brandPm.scaled(24, 24, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    } else {
+        m_brandIcon->setPixmap(Icons::get(IconId::BrandPdf, p.accent, 22).pixmap(22, 22));
+    }
     m_collapseBtn->setIcon(Icons::get(IconId::PanelLeft, p.textSecondary, 17));
     m_openBtn->setIcon(Icons::get(IconId::FolderOpen, p.accentText, 16));
     m_homeBtn->setIcon(Icons::getDual(IconId::Home, p.textSecondary, p.accent, 17));

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+ <linearGradient id="red" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#FF302B"/><stop offset=".55" stop-color="#E31818"/><stop offset="1" stop-color="#A90012"/>
+ </linearGradient>
+ <linearGradient id="fold" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#FFE1DE"/><stop offset="1" stop-color="#FF9B92"/>
+ </linearGradient>
+ <linearGradient id="swoosh" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFD5D1"/>
+ </linearGradient>
+</defs>
+<rect x="112" y="72" width="800" height="880" rx="150" fill="url(#red)"/>
+<path d="M650 72 H762 L912 222 V330 H760 Q650 330 650 220 Z" fill="url(#fold)"/>
+<path d="M762 72 V220 Q762 330 872 330 H912" fill="#B90C18" opacity=".20"/>
+<text x="190" y="590" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-size="270" font-weight="800" letter-spacing="-12">PDF</text>
+<path d="M145 690 C300 850 600 830 860 520 C760 790 520 935 285 880 C190 858 130 790 145 690Z" fill="#A80012" opacity=".45"/>
+<path d="M115 650 C265 815 570 810 875 470 C760 745 505 885 270 830 C165 805 105 735 115 650Z" fill="url(#swoosh)"/>
+</svg>

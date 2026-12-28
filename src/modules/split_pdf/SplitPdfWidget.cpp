@@ -164,7 +164,8 @@ SplitPdfWidget::SplitPdfWidget(DocumentManager* docManager, SettingsService* set
     // Right preview card
     auto* prevCard = new QFrame(this);
     prevCard->setObjectName("Card");
-    prevCard->setFixedWidth(300);
+    prevCard->setMinimumWidth(180);
+    prevCard->setMaximumWidth(300);
     auto* pl = new QVBoxLayout(prevCard);
     pl->setContentsMargins(18, 18, 18, 18);
     pl->setSpacing(10);

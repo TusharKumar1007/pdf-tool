@@ -17,6 +17,18 @@ PdfViewport::PdfViewport(DocumentManager* docManager, QWidget* parent)
     viewport()->setAutoFillBackground(false);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+    // Debounce PDFium re-renders during window resize for silky 60 FPS resizing
+    m_resizeRenderTimer.setSingleShot(true);
+    m_resizeRenderTimer.setInterval(120);
+    connect(&m_resizeRenderTimer, &QTimer::timeout, this, [this] {
+        ++m_generation;
+        if (m_doc.docId != 0) {
+            m_docManager->setActiveGeneration(m_doc.docId, m_generation, false);
+        }
+        requestVisiblePages();
+        viewport()->update();
+    });
 }
 
 void PdfViewport::setDocument(const DocumentInfo& info) {
@@ -444,30 +456,36 @@ void PdfViewport::paintEvent(QPaintEvent* /*event*/) {
             painter.drawText(screenRect, Qt::AlignCenter, QString("Rendering page %1…").arg(item.pageIndex + 1));
         }
 
-        // Draw search highlight overlays for this page
+        // Draw crisp, readable search highlight overlays (single merged rect per word/line)
         if (!m_searchMatches.isEmpty() && item.pageIndex < m_doc.pageSizesPts.size()) {
             const double pageHeightPts = m_doc.pageSizesPts[item.pageIndex].height();
+            painter.save();
+            if (!matchedDarkPage) {
+                // Multiply keeps black PDF text 100% razor-sharp right through the highlighter
+                painter.setCompositionMode(QPainter::CompositionMode_Multiply);
+            }
+            painter.setRenderHint(QPainter::Antialiasing, true);
             for (int mIdx = 0; mIdx < m_searchMatches.size(); ++mIdx) {
                 const auto& match = m_searchMatches[mIdx];
                 if (match.pageIndex != item.pageIndex) {
                     continue;
                 }
                 const bool active = (mIdx == m_activeMatchIndex);
-                const QColor fill = active ? QColor(255, 130, 0, 155) : QColor(255, 230, 0, 105);
+                const QColor fill = matchedDarkPage
+                    ? (active ? QColor(255, 165, 30, 125) : QColor(255, 225, 60, 80))
+                    : (active ? QColor(255, 175, 70, 210) : QColor(255, 240, 120, 195));
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(fill);
                 for (const QRectF& pr : match.pageRects) {
-                    // Convert PDF bottom-left origin points to viewport top-left pixels
                     const double lx = screenRect.left() + pr.left() * baseFactor;
                     const double ty = screenRect.top() + (pageHeightPts - pr.bottom()) * baseFactor;
                     const double rw = pr.width() * baseFactor;
                     const double rh = std::abs(pr.height()) * baseFactor;
-                    const QRectF r(lx, ty, rw, rh);
-                    painter.fillRect(r, fill);
-                    if (active) {
-                        painter.setPen(QPen(QColor(220, 90, 0, 235), 1.6));
-                        painter.drawRect(r.adjusted(-1.0, -1.0, 1.0, 1.0));
-                    }
+                    const QRectF r = QRectF(lx, ty, rw, rh).adjusted(-1.5, -1.0, 1.5, 1.0);
+                    painter.drawRoundedRect(r, 2.5, 2.5);
                 }
             }
+            painter.restore();
         }
     }
 }
@@ -475,7 +493,12 @@ void PdfViewport::paintEvent(QPaintEvent* /*event*/) {
 void PdfViewport::resizeEvent(QResizeEvent* event) {
     QAbstractScrollArea::resizeEvent(event);
     recomputeLayout();
-    requestVisiblePages();
+    viewport()->update();
+    if (m_fitMode != FitMode::Manual) {
+        m_resizeRenderTimer.start();
+    } else {
+        requestVisiblePages();
+    }
 }
 
 void PdfViewport::scrollContentsBy(int dx, int dy) {
