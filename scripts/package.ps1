@@ -14,8 +14,8 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $BuildDir = Join-Path $Root "build\release"
 $OutDir = Join-Path $Root "out"
-$PortableDir = Join-Path $OutDir "PdfStudio-v$Version-win64-portable"
-$ZipPath = Join-Path $OutDir "PdfStudio-v$Version-win64-portable.zip"
+$PortableDir = Join-Path $OutDir "PdfStudio-win64-portable"
+$ZipPath = Join-Path $OutDir "PdfStudio-win64-portable.zip"
 
 if (-not (Test-Path (Join-Path $BuildDir "PdfStudio.exe"))) {
     throw "Release executable not found at $BuildDir\PdfStudio.exe. Run build.bat first."

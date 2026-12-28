@@ -1,7 +1,7 @@
 ; Inno Setup Script for PDF Studio v2.0.0 (Windows 10 1809+ / Windows 11 x64)
 ; Output: out\pdf_studio_setup.exe
 ;
-; Prerequisite: run scripts\package.ps1 first so out\PdfStudio-v2.0.0-win64-portable\
+; Prerequisite: run scripts\package.ps1 first so out\PdfStudio-win64-portable\
 ; contains PdfStudio.exe, Qt 6 DLLs, plugins, pdfium.dll, qpdf29.dll, and licenses.
 ;
 ; NOTE ON 32-BIT vs 64-BIT:
@@ -13,7 +13,7 @@
 #define MyAppVersion "2.0.0"
 #define MyAppPublisher "PDF Studio"
 #define MyAppExeName "PdfStudio.exe"
-#define SourceDir "..\out\PdfStudio-v2.0.0-win64-portable"
+#define SourceDir "..\out\PdfStudio-win64-portable"
 
 [Setup]
 AppId={{8E92D6B4-5C1F-4F2A-9B3C-6F4A2D1E7C90}

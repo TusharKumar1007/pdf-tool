@@ -11,7 +11,7 @@
 #define MyAppVersion "2.0.0"
 #define MyAppPublisher "PDF Studio"
 #define MyAppExeName "PdfStudio.exe"
-#define SourceDir "..\out\PdfStudio-v2.0.0-win32-portable"
+#define SourceDir "..\out\PdfStudio-win32-portable"
 
 [Setup]
 AppId={{B4A1C2D3-7E8F-4A5B-8C9D-0E1F2A3B4C5D}
