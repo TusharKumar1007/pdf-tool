@@ -57,6 +57,7 @@ private:
     void relabelAllPages();
     void moveSelectedBy(int delta);
     void moveSelectedToPosition();
+    void previewItem(QListWidgetItem* item);
     void rotateSelected(int deltaDegrees);
     void deleteSelected();
     void extractSelected();

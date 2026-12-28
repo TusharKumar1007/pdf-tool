@@ -42,6 +42,9 @@ ReaderWidget::ReaderWidget(DocumentManager* docManager,
         QAction* mergeAct = menu.addAction(Icons::get(IconId::Merge, p.accent, 16), "Open in Merge PDFs");
         QAction* splitAct = menu.addAction(Icons::get(IconId::Split, p.accent, 16), "Open in Split PDF");
         QAction* orgAct = menu.addAction(Icons::get(IconId::Layers, p.accent, 16), "Open in Page Organizer");
+        QAction* imgAct = menu.addAction(Icons::get(IconId::Image, p.accent, 16), "Open in PDF to Images");
+        QAction* compAct = menu.addAction(Icons::get(IconId::FitPage, p.accent, 16), "Open in Compress PDF");
+        QAction* rotAct = menu.addAction(Icons::get(IconId::RotateCw, p.accent, 16), "Open in Rotate & Crop");
         menu.addSeparator();
         QAction* closeAct = menu.addAction("Close Tab");
 
@@ -52,6 +55,12 @@ ReaderWidget::ReaderWidget(DocumentManager* docManager,
             emit openInToolRequested(3, filePath);
         } else if (chosen == orgAct) {
             emit openInToolRequested(4, filePath);
+        } else if (chosen == imgAct) {
+            emit openInToolRequested(5, filePath);
+        } else if (chosen == compAct) {
+            emit openInToolRequested(6, filePath);
+        } else if (chosen == rotAct) {
+            emit openInToolRequested(7, filePath);
         } else if (chosen == closeAct) {
             const uint64_t id = tab->docId();
             m_tabs->removeTab(idx);

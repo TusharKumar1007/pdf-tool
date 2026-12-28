@@ -7,6 +7,9 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QShowEvent>
 #include <QVBoxLayout>
 
 namespace pdfstudio {
@@ -24,12 +27,18 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
     m_mergePdf = new MergePdfWidget(docManager, settings, m_stack);
     m_splitPdf = new SplitPdfWidget(docManager, settings, m_stack);
     m_pageOrganizer = new PageOrganizerWidget(docManager, settings, m_stack);
+    m_pdfToImages = new PdfToImagesWidget(docManager, settings, m_stack);
+    m_compressPdf = new CompressPdfWidget(docManager, settings, m_stack);
+    m_rotateCrop = new RotateCropWidget(docManager, settings, m_stack);
 
     for (QWidget* page : {hubPage,
                           static_cast<QWidget*>(m_imageToPdf),
                           static_cast<QWidget*>(m_mergePdf),
                           static_cast<QWidget*>(m_splitPdf),
-                          static_cast<QWidget*>(m_pageOrganizer)}) {
+                          static_cast<QWidget*>(m_pageOrganizer),
+                          static_cast<QWidget*>(m_pdfToImages),
+                          static_cast<QWidget*>(m_compressPdf),
+                          static_cast<QWidget*>(m_rotateCrop)}) {
         page->setMinimumSize(0, 0);
         page->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
         m_stack->addWidget(page);
@@ -48,15 +57,24 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
     wireTool(m_mergePdf);
     wireTool(m_splitPdf);
     wireTool(m_pageOrganizer);
+    wireTool(m_pdfToImages);
+    wireTool(m_compressPdf);
+    wireTool(m_rotateCrop);
 
     applyTheme(settings->theme());
 }
 
 QWidget* ToolsHubWidget::buildHubPage() {
-    auto* page = new QWidget(this);
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_hubScroll = scroll;
+
+    auto* page = new QWidget(scroll);
     auto* root = new QVBoxLayout(page);
-    root->setContentsMargins(40, 36, 40, 36);
-    root->setSpacing(22);
+    root->setContentsMargins(36, 30, 36, 30);
+    root->setSpacing(18);
 
     auto* headerCol = new QVBoxLayout();
     headerCol->setSpacing(6);
@@ -71,24 +89,27 @@ QWidget* ToolsHubWidget::buildHubPage() {
     headerCol->addWidget(subtitle);
     root->addLayout(headerCol);
 
-    auto* grid = new QGridLayout();
-    grid->setSpacing(18);
+    m_hubGrid = new QGridLayout();
+    m_hubGrid->setSpacing(16);
+    m_hubCards.clear();
 
     auto makeCard = [&](QLabel** iconOut, const QString& heading, const QString& desc, const QString& btnText, PdfToolId toolId) {
         auto* card = new QFrame(page);
         card->setObjectName("Card");
+        card->setMinimumHeight(168);
+        card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
         auto* cl = new QVBoxLayout(card);
-        cl->setContentsMargins(24, 22, 24, 22);
+        cl->setContentsMargins(20, 18, 20, 18);
         cl->setSpacing(10);
 
         auto* top = new QHBoxLayout();
         auto* ic = new QLabel(card);
-        ic->setFixedSize(28, 28);
+        ic->setFixedSize(26, 26);
         ic->setStyleSheet("background: transparent;");
         *iconOut = ic;
         auto* h = new QLabel(heading, card);
         h->setObjectName("SectionTitle");
-        h->setStyleSheet("font-size: 16px; font-weight: 600;");
+        h->setStyleSheet("font-size: 15.5px; font-weight: 600;");
         top->addWidget(ic);
         top->addSpacing(6);
         top->addWidget(h, 1);
@@ -96,6 +117,8 @@ QWidget* ToolsHubWidget::buildHubPage() {
         auto* d = new QLabel(desc, card);
         d->setObjectName("SecondaryText");
         d->setWordWrap(true);
+        d->setStyleSheet("font-size: 12.5px;");
+        d->setAlignment(Qt::AlignTop | Qt::AlignLeft);
 
         auto* btn = new QPushButton(btnText, card);
         btn->setObjectName("PrimaryButton");
@@ -105,42 +128,100 @@ QWidget* ToolsHubWidget::buildHubPage() {
 
         cl->addLayout(top);
         cl->addWidget(d, 1);
-        cl->addSpacing(6);
+        cl->addSpacing(4);
         cl->addWidget(btn);
         return card;
     };
 
-    grid->addWidget(makeCard(&m_imgIcon,
-                             "Image to PDF",
-                             "Convert JPG, PNG, BMP, TIFF, and WEBP images into a PDF with preview, rotation, drag-and-drop reorder, page sizes, margins, and quality control.",
-                             "Open Image to PDF",
-                             PdfToolId::ImageToPdf), 0, 0);
+    m_hubCards.append(makeCard(&m_imgIcon,
+                               "Image to PDF",
+                               "Convert JPG, PNG, BMP, TIFF, and WEBP images into a PDF with preview, rotation, drag-and-drop reorder, page sizes, margins, and quality control.",
+                               "Open Image to PDF",
+                               PdfToolId::ImageToPdf));
 
-    grid->addWidget(makeCard(&m_mergeIcon,
-                             "Merge PDFs",
-                             "Combine multiple PDF files losslessly into one document. Preview pages, see page counts, reorder by drag-and-drop, and preserve original files.",
-                             "Open Merge PDFs",
-                             PdfToolId::MergePdf), 0, 1);
+    m_hubCards.append(makeCard(&m_mergeIcon,
+                               "Merge PDFs",
+                               "Combine multiple PDF files losslessly into one document. Preview pages, see page counts, reorder by drag-and-drop, and preserve original files.",
+                               "Open Merge PDFs",
+                               PdfToolId::MergePdf));
 
-    grid->addWidget(makeCard(&m_splitIcon,
-                             "Split PDF",
-                             "Extract selected pages, split by custom page ranges (e.g. 1-3, 5, 8-10), or split every N pages into a chosen output folder.",
-                             "Open Split PDF",
-                             PdfToolId::SplitPdf), 1, 0);
+    m_hubCards.append(makeCard(&m_splitIcon,
+                               "Split PDF",
+                               "Extract selected pages, split by custom page ranges (e.g. 1-3, 5, 8-10), or split every N pages into a chosen output folder.",
+                               "Open Split PDF",
+                               PdfToolId::SplitPdf));
 
-    grid->addWidget(makeCard(&m_orgIcon,
-                             "Page Organizer",
-                             "Visual thumbnail grid with multi-select, drag-and-drop reordering, rotation, page deletion, extraction, and safe Save As New PDF.",
-                             "Open Page Organizer",
-                             PdfToolId::PageOrganizer), 1, 1);
+    m_hubCards.append(makeCard(&m_orgIcon,
+                               "Page Organizer",
+                               "Visual thumbnail grid with multi-select, drag-and-drop reordering, rotation, page deletion, extraction, and safe Save As New PDF.",
+                               "Open Page Organizer",
+                               PdfToolId::PageOrganizer));
 
-    root->addLayout(grid);
+    m_hubCards.append(makeCard(&m_pdfToImgIcon,
+                               "PDF to Images",
+                               "Export PDF pages to PNG or JPG at 96/150/300 DPI with page ranges, or extract embedded original images losslessly.",
+                               "Open PDF to Images",
+                               PdfToolId::PdfToImages));
+
+    m_hubCards.append(makeCard(&m_compressIcon,
+                               "Compress PDF",
+                               "Reduce PDF file size with lossless stream compression or balanced image optimization, showing exact before/after savings.",
+                               "Open Compress PDF",
+                               PdfToolId::CompressPdf));
+
+    m_hubCards.append(makeCard(&m_rotateCropIcon,
+                               "Rotate & Crop",
+                               "Losslessly rotate pages (90°/180°/270°) or crop margins in mm with a live preview overlay and page range selection.",
+                               "Open Rotate && Crop",
+                               PdfToolId::RotateCrop));
+
+    root->addLayout(m_hubGrid);
     root->addStretch(1);
-    return page;
+
+    scroll->setWidget(page);
+    reflowHubGrid();
+    return scroll;
+}
+
+void ToolsHubWidget::reflowHubGrid() {
+    if (!m_hubGrid || m_hubCards.isEmpty()) return;
+    const int availW = m_hubScroll ? m_hubScroll->viewport()->width() : width();
+    if (availW <= 0) return;
+    int cols = 2;
+    if (availW < 560) {
+        cols = 1;
+    } else if (availW >= 960) {
+        cols = 3;
+    }
+    if (cols == m_hubCols) return;
+    m_hubCols = cols;
+
+    while (m_hubGrid->count() > 0) {
+        m_hubGrid->takeAt(0);
+    }
+    for (int c = 0; c < 3; ++c) {
+        m_hubGrid->setColumnStretch(c, c < cols ? 1 : 0);
+    }
+    for (int i = 0; i < m_hubCards.size(); ++i) {
+        m_hubGrid->addWidget(m_hubCards[i], i / cols, i % cols);
+    }
+}
+
+void ToolsHubWidget::showEvent(QShowEvent* event) {
+    QWidget::showEvent(event);
+    reflowHubGrid();
+}
+
+void ToolsHubWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    reflowHubGrid();
 }
 
 void ToolsHubWidget::openTool(PdfToolId tool) {
     m_stack->setCurrentIndex(static_cast<int>(tool));
+    if (tool == PdfToolId::Hub) {
+        reflowHubGrid();
+    }
 }
 
 void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
@@ -158,6 +239,15 @@ void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
     case PdfToolId::PageOrganizer:
         m_pageOrganizer->loadPdfPath(pdfPath);
         break;
+    case PdfToolId::PdfToImages:
+        m_pdfToImages->loadSourcePdf(pdfPath);
+        break;
+    case PdfToolId::CompressPdf:
+        m_compressPdf->loadSourcePdf(pdfPath);
+        break;
+    case PdfToolId::RotateCrop:
+        m_rotateCrop->loadSourcePdf(pdfPath);
+        break;
     default:
         break;
     }
@@ -168,6 +258,9 @@ void ToolsHubWidget::setFileOpenChecker(std::function<bool(const QString&)> fn) 
     m_mergePdf->setFileOpenChecker(fn);
     m_splitPdf->setFileOpenChecker(fn);
     m_pageOrganizer->setFileOpenChecker(fn);
+    m_pdfToImages->setFileOpenChecker(fn);
+    m_compressPdf->setFileOpenChecker(fn);
+    m_rotateCrop->setFileOpenChecker(fn);
 }
 
 void ToolsHubWidget::setCloseOpenFileFn(std::function<bool(const QString&)> fn) {
@@ -228,6 +321,15 @@ bool ToolsHubWidget::handleOpenShortcut() {
     case PdfToolId::PageOrganizer:
         m_pageOrganizer->openSourcePdf();
         return true;
+    case PdfToolId::PdfToImages:
+        m_pdfToImages->chooseSourcePdf();
+        return true;
+    case PdfToolId::CompressPdf:
+        m_compressPdf->chooseSourcePdf();
+        return true;
+    case PdfToolId::RotateCrop:
+        m_rotateCrop->chooseSourcePdf();
+        return true;
     case PdfToolId::Hub:
     default:
         return false;
@@ -239,12 +341,18 @@ void ToolsHubWidget::applyTheme(AppTheme theme) {
     if (m_imgIcon)   m_imgIcon->setPixmap(Icons::get(IconId::Image, p.accent, 24).pixmap(24, 24));
     if (m_mergeIcon) m_mergeIcon->setPixmap(Icons::get(IconId::Merge, p.accent, 24).pixmap(24, 24));
     if (m_splitIcon) m_splitIcon->setPixmap(Icons::get(IconId::Split, p.accent, 24).pixmap(24, 24));
-    if (m_orgIcon)   m_orgIcon->setPixmap(Icons::get(IconId::Layers, p.accent, 24).pixmap(24, 24));
+    if (m_orgIcon)      m_orgIcon->setPixmap(Icons::get(IconId::Layers, p.accent, 24).pixmap(24, 24));
+    if (m_pdfToImgIcon)   m_pdfToImgIcon->setPixmap(Icons::get(IconId::Image, p.accent, 24).pixmap(24, 24));
+    if (m_compressIcon)   m_compressIcon->setPixmap(Icons::get(IconId::FitPage, p.accent, 24).pixmap(24, 24));
+    if (m_rotateCropIcon) m_rotateCropIcon->setPixmap(Icons::get(IconId::RotateCw, p.accent, 24).pixmap(24, 24));
 
     m_imageToPdf->applyTheme(theme);
     m_mergePdf->applyTheme(theme);
     m_splitPdf->applyTheme(theme);
     m_pageOrganizer->applyTheme(theme);
+    m_pdfToImages->applyTheme(theme);
+    m_compressPdf->applyTheme(theme);
+    m_rotateCrop->applyTheme(theme);
 }
 
 } // namespace pdfstudio

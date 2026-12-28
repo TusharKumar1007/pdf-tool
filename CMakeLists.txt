@@ -54,8 +54,12 @@ add_library(pdfstudio_core STATIC
     src/engines/pdf/IPdfProcessEngine.hpp
     src/engines/pdf/QpdfEngine.hpp
     src/engines/pdf/QpdfEngine.cpp
+    src/engines/pdf/PdfOptimizeEngine.hpp
+    src/engines/pdf/PdfOptimizeEngine.cpp
     src/engines/image/ImageToPdfWriter.hpp
     src/engines/image/ImageToPdfWriter.cpp
+    src/engines/image/PdfImageExporter.hpp
+    src/engines/image/PdfImageExporter.cpp
     src/engines/rendering/PageCache.hpp
     src/engines/rendering/PageCache.cpp
     src/engines/rendering/RenderQueue.hpp
@@ -125,6 +129,12 @@ add_executable(PdfStudio WIN32
     src/modules/split_pdf/SplitPdfWidget.cpp
     src/modules/page_organizer/PageOrganizerWidget.hpp
     src/modules/page_organizer/PageOrganizerWidget.cpp
+    src/modules/pdf_to_images/PdfToImagesWidget.hpp
+    src/modules/pdf_to_images/PdfToImagesWidget.cpp
+    src/modules/compress_pdf/CompressPdfWidget.hpp
+    src/modules/compress_pdf/CompressPdfWidget.cpp
+    src/modules/rotate_crop/RotateCropWidget.hpp
+    src/modules/rotate_crop/RotateCropWidget.cpp
     src/modules/tools/ToolsHubWidget.hpp
     src/modules/tools/ToolsHubWidget.cpp
     assets/resources.qrc
@@ -176,6 +186,7 @@ if(PDFSTUDIO_BUILD_TESTS AND EXISTS "${PDFAPP_DEPS_DIR}/googletest/CMakeLists.tx
         tests/unit/test_core.cpp
         tests/unit/test_cache_and_queue.cpp
         tests/unit/test_stage1_tools.cpp
+        tests/unit/test_stage2_tools.cpp
     )
     target_link_libraries(PdfStudioTests PRIVATE
         pdfstudio_core

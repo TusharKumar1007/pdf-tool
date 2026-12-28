@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 #include <QProcess>
 #include <QVBoxLayout>
 
@@ -89,17 +90,41 @@ HomeWidget::HomeWidget(SettingsService* settings, QWidget* parent)
 
     // Recent Documents section
     auto* recentHeader = new QHBoxLayout();
+    recentHeader->setSpacing(10);
     auto* recentTitle = new QLabel("Recent Documents", this);
     recentTitle->setObjectName("SectionTitle");
+
+    m_recentSearchEdit = new QLineEdit(this);
+    m_recentSearchEdit->setPlaceholderText("Find recent document…");
+    m_recentSearchEdit->setClearButtonEnabled(true);
+    m_recentSearchEdit->setFixedHeight(32);
+    m_recentSearchEdit->setMinimumWidth(180);
+    m_recentSearchEdit->setMaximumWidth(280);
+    connect(m_recentSearchEdit, &QLineEdit::textChanged, this, [this] {
+        refreshRecentDocuments();
+    });
+
     m_clearBtn = new QPushButton("  Clear", this);
     m_clearBtn->setObjectName("ToolbarChip");
     m_clearBtn->setIconSize(QSize(15, 15));
     m_clearBtn->setCursor(Qt::PointingHandCursor);
     connect(m_clearBtn, &QPushButton::clicked, this, [this] {
-        m_settings->clearRecentDocuments();
+        if (m_settings->recentDocuments().isEmpty()) {
+            return;
+        }
+        const auto ans = QMessageBox::question(
+            this,
+            "Clear Recent Documents",
+            "Clear all recent documents from your history?\n\nYour PDF files on disk will not be deleted.",
+            QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel);
+        if (ans == QMessageBox::Yes) {
+            m_settings->clearRecentDocuments();
+        }
     });
     recentHeader->addWidget(recentTitle);
     recentHeader->addStretch(1);
+    recentHeader->addWidget(m_recentSearchEdit);
     recentHeader->addWidget(m_clearBtn);
     root->addLayout(recentHeader);
 
@@ -163,11 +188,28 @@ void HomeWidget::refreshRecentDocuments() {
     const ThemePalette p = ThemeService::paletteFor(m_theme);
     const QIcon fileIcon = Icons::get(IconId::FilePdf, p.accent, 20);
     const QIcon closeIcon = Icons::get(IconId::Close, p.textSecondary, 13);
-    const QStringList recents = m_settings->recentDocuments();
-    m_clearBtn->setEnabled(!recents.isEmpty());
+    const QStringList allRecents = m_settings->recentDocuments();
+    m_clearBtn->setEnabled(!allRecents.isEmpty());
+    const QString filter = m_recentSearchEdit ? m_recentSearchEdit->text().trimmed() : QString();
+
+    if (allRecents.isEmpty()) {
+        auto* empty = new QListWidgetItem("   No recent documents yet — click \"Browse PDF…\" or drop a file here.");
+        empty->setFlags(Qt::NoItemFlags);
+        empty->setSizeHint(QSize(0, 48));
+        m_recentList->addItem(empty);
+        return;
+    }
+
+    QStringList recents;
+    for (const QString& path : allRecents) {
+        if (filter.isEmpty() || path.contains(filter, Qt::CaseInsensitive)) {
+            recents.append(path);
+        }
+    }
 
     if (recents.isEmpty()) {
-        auto* empty = new QListWidgetItem("   No recent documents yet — click \"Browse PDF…\" or drop a file here.");
+        auto* empty = new QListWidgetItem(
+            QString("   No recent documents match \"%1\".").arg(filter));
         empty->setFlags(Qt::NoItemFlags);
         empty->setSizeHint(QSize(0, 48));
         m_recentList->addItem(empty);

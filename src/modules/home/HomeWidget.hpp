@@ -2,6 +2,7 @@
 
 #include "settings/SettingsService.hpp"
 
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QWidget>
@@ -30,6 +31,7 @@ private:
     QPushButton* m_quickMergeBtn = nullptr;
     QPushButton* m_quickSplitBtn = nullptr;
     QPushButton* m_quickOrgBtn = nullptr;
+    QLineEdit* m_recentSearchEdit = nullptr;
     QListWidget* m_recentList = nullptr;
 };
 

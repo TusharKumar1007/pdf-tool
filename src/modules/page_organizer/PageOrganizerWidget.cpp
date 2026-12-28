@@ -3,6 +3,8 @@
 #include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
+#include <QCoreApplication>
+#include <QDialog>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -10,17 +12,21 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QMessageBox>
 #include <QMetaObject>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
 #include <QTransform>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QtConcurrent/QtConcurrent>
 #include <algorithm>
 
@@ -66,6 +72,320 @@ QIcon makePlaceholderIcon() {
     p.drawRoundedRect(QRect(4, 4, kThumbW - 8, kThumbH - 8), 4, 4);
     return QIcon(canvas);
 }
+
+/**
+ * Modern high-resolution page preview lightbox for Page Organizer.
+ * Features a breathable circular close button, instant preview rotation,
+ * mouse-wheel + button zoom, and click-outside-to-close on the dimmed backdrop.
+ */
+class PagePreviewDialog : public QDialog {
+public:
+    PagePreviewDialog(DocumentManager* docManager,
+                      const QString& pdfPath,
+                      int origPageIndex,
+                      int displaySlot,
+                      int initialRotation,
+                      AppTheme theme,
+                      QWidget* parent = nullptr)
+        : QDialog(parent),
+          m_origPageIndex(origPageIndex),
+          m_rotation(((initialRotation % 360) + 360) % 360) {
+        setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setModal(true);
+
+        const ThemePalette p = ThemeService::paletteFor(theme);
+        QWidget* hostWin = parent ? parent->window() : nullptr;
+        if (hostWin) {
+            setGeometry(hostWin->geometry());
+        } else {
+            resize(1200, 800);
+        }
+
+        const QSize hostSize = size();
+        const int targetW = std::clamp(static_cast<int>(hostSize.width() * 0.80), 560, 1100);
+        const int targetH = std::clamp(static_cast<int>(hostSize.height() * 0.86), 520, 920);
+
+        auto* outer = new QVBoxLayout(this);
+        outer->setContentsMargins(0, 0, 0, 0);
+        outer->setAlignment(Qt::AlignCenter);
+
+        m_card = new QFrame(this);
+        m_card->setObjectName("PreviewCard");
+        m_card->setFixedSize(targetW, targetH);
+        m_card->setStyleSheet(QString(
+            "QFrame#PreviewCard { background-color: %1; border: 1px solid %2; border-radius: 14px; }")
+            .arg(p.surfaceBg.name(), p.border.name()));
+        outer->addWidget(m_card, 0, Qt::AlignCenter);
+
+        auto* layout = new QVBoxLayout(m_card);
+        layout->setContentsMargins(16, 12, 16, 16);
+        layout->setSpacing(10);
+
+        // Header bar
+        auto* header = new QHBoxLayout();
+        header->setSpacing(6);
+
+        m_titleLabel = new QLabel(
+            QString("Page %1  ·  Position %2").arg(origPageIndex + 1).arg(displaySlot + 1), m_card);
+        m_titleLabel->setStyleSheet(
+            QString("background: transparent; color: %1; font-size: 14.5px; font-weight: 600;")
+                .arg(p.textPrimary.name()));
+
+        auto makeRoundIconBtn = [&](IconId icon, const QString& tip) {
+            auto* b = new QPushButton(m_card);
+            b->setIcon(Icons::get(icon, p.textPrimary, 16));
+            b->setIconSize(QSize(16, 16));
+            b->setFixedSize(34, 34);
+            b->setToolTip(tip);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setStyleSheet(QString(
+                "QPushButton { background: transparent; border: 1px solid transparent; border-radius: 17px; padding: 0; }"
+                "QPushButton:hover { background: %1; border-color: %2; }")
+                .arg(p.surfaceAltBg.name(), p.border.name()));
+            return b;
+        };
+
+        auto* zoomOutBtn = makeRoundIconBtn(IconId::ZoomOut, "Zoom out (Mouse Wheel Down)");
+        m_zoomLabel = new QPushButton("Fit", m_card);
+        m_zoomLabel->setToolTip("Reset zoom to fit page");
+        m_zoomLabel->setCursor(Qt::PointingHandCursor);
+        m_zoomLabel->setFixedHeight(30);
+        m_zoomLabel->setMinimumWidth(54);
+        m_zoomLabel->setStyleSheet(QString(
+            "QPushButton { background: %1; color: %2; border: 1px solid %3; border-radius: 15px;"
+            " padding: 0 10px; font-size: 12px; font-weight: 600; }"
+            "QPushButton:hover { border-color: %4; color: %4; }")
+            .arg(p.surfaceAltBg.name(), p.textPrimary.name(), p.border.name(), p.accent.name()));
+        auto* zoomInBtn = makeRoundIconBtn(IconId::ZoomIn, "Zoom in (Mouse Wheel Up)");
+
+        auto* rotLeftBtn = makeRoundIconBtn(IconId::RotateCcw, "Rotate preview left 90°");
+        auto* rotRightBtn = makeRoundIconBtn(IconId::RotateCw, "Rotate preview right 90°");
+
+        // Circular close button with generous breathable padding and hover effect
+        auto* closeBtn = new QPushButton(m_card);
+        closeBtn->setIcon(Icons::get(IconId::Close, p.textPrimary, 14));
+        closeBtn->setIconSize(QSize(14, 14));
+        closeBtn->setFixedSize(36, 36);
+        closeBtn->setToolTip("Close preview (Esc or click outside)");
+        closeBtn->setCursor(Qt::PointingHandCursor);
+        closeBtn->setStyleSheet(QString(
+            "QPushButton { background-color: %1; border: 1px solid %2; border-radius: 18px; padding: 0px;"
+            " min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px; }"
+            "QPushButton:hover { background-color: %3; border-color: %3; }")
+            .arg(p.surfaceAltBg.name(), p.border.name(), p.danger.name()));
+
+        header->addWidget(m_titleLabel);
+        header->addStretch(1);
+        header->addWidget(zoomOutBtn);
+        header->addWidget(m_zoomLabel);
+        header->addWidget(zoomInBtn);
+        header->addSpacing(8);
+        header->addWidget(rotLeftBtn);
+        header->addWidget(rotRightBtn);
+        header->addSpacing(8);
+        header->addWidget(closeBtn);
+        layout->addLayout(header);
+
+        // Scrollable high-resolution image viewport
+        m_scroll = new QScrollArea(m_card);
+        m_scroll->setWidgetResizable(true);
+        m_scroll->setFrameShape(QFrame::NoFrame);
+        m_scroll->setAlignment(Qt::AlignCenter);
+        m_scroll->setStyleSheet(QString(
+            "QScrollArea { background-color: %1; border-radius: 10px; border: 1px solid %2; }")
+            .arg(p.canvasBg.name(), p.border.name()));
+        m_scroll->viewport()->installEventFilter(this);
+
+        m_imageLabel = new QLabel("Rendering high-resolution preview…", m_scroll);
+        m_imageLabel->setAlignment(Qt::AlignCenter);
+        m_imageLabel->setStyleSheet(QString("background: transparent; color: %1; font-size: 13px;")
+                                        .arg(p.textSecondary.name()));
+        m_scroll->setWidget(m_imageLabel);
+        layout->addWidget(m_scroll, 1);
+        m_scroll->viewport()->setCursor(Qt::ArrowCursor);
+
+        connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
+        connect(zoomInBtn, &QPushButton::clicked, this, [this] { adjustZoom(1.2); });
+        connect(zoomOutBtn, &QPushButton::clicked, this, [this] { adjustZoom(1.0 / 1.2); });
+        connect(m_zoomLabel, &QPushButton::clicked, this, [this] {
+            m_fitMode = true;
+            m_zoomFactor = 1.0;
+            updateDisplayedImage();
+        });
+        connect(rotLeftBtn, &QPushButton::clicked, this, [this] {
+            m_rotation = (m_rotation + 270) % 360;
+            updateDisplayedImage();
+        });
+        connect(rotRightBtn, &QPushButton::clicked, this, [this] {
+            m_rotation = (m_rotation + 90) % 360;
+            updateDisplayedImage();
+        });
+
+        // Render crisply at 2.5x (~180 DPI) on a background thread so zooming stays sharp
+        QPointer<PagePreviewDialog> self(this);
+        (void)QtConcurrent::run([self, docManager, pdfPath, origPageIndex]() {
+            if (!docManager) return;
+            auto* engine = docManager->renderEngine();
+            auto openRes = engine->openDocument(pdfPath);
+            if (openRes.isErr()) return;
+            const uint64_t id = openRes.value().docId;
+            auto imgRes = engine->renderPage(id, origPageIndex, 2.5, ReadingMode::Light);
+            engine->closeDocument(id);
+            if (imgRes.isOk()) {
+                QImage img = std::move(imgRes).value();
+                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, img = std::move(img)]() mutable {
+                    if (!self) return;
+                    self->m_baseImage = std::move(img);
+                    self->updateDisplayedImage();
+                }, Qt::QueuedConnection);
+            }
+        });
+    }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override {
+        QPainter p(this);
+        p.fillRect(rect(), QColor(0, 0, 0, 125));
+    }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        if (m_card && !m_card->geometry().contains(event->pos())) {
+            accept();
+            return;
+        }
+        QDialog::mousePressEvent(event);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (m_scroll && watched == m_scroll->viewport()) {
+            if (event->type() == QEvent::Wheel) {
+                auto* we = static_cast<QWheelEvent*>(event);
+                if (we->modifiers() & Qt::ControlModifier) {
+                    const int dy = we->angleDelta().y();
+                    if (dy != 0) {
+                        adjustZoom(dy > 0 ? 1.15 : (1.0 / 1.15));
+                        return true;
+                    }
+                }
+                return false; // Plain wheel scrolls normally
+            }
+            if (event->type() == QEvent::MouseButtonPress) {
+                auto* me = static_cast<QMouseEvent*>(event);
+                if (me->button() == Qt::LeftButton && canPan()) {
+                    m_panning = true;
+                    m_lastPanPos = me->globalPosition().toPoint();
+                    m_scroll->viewport()->setCursor(Qt::ClosedHandCursor);
+                    return true;
+                }
+            } else if (event->type() == QEvent::MouseMove) {
+                auto* me = static_cast<QMouseEvent*>(event);
+                if (m_panning) {
+                    const QPoint cur = me->globalPosition().toPoint();
+                    const QPoint delta = cur - m_lastPanPos;
+                    m_lastPanPos = cur;
+                    m_scroll->horizontalScrollBar()->setValue(
+                        m_scroll->horizontalScrollBar()->value() - delta.x());
+                    m_scroll->verticalScrollBar()->setValue(
+                        m_scroll->verticalScrollBar()->value() - delta.y());
+                    return true;
+                }
+            } else if (event->type() == QEvent::MouseButtonRelease) {
+                auto* me = static_cast<QMouseEvent*>(event);
+                if (me->button() == Qt::LeftButton && m_panning) {
+                    m_panning = false;
+                    m_scroll->viewport()->setCursor(canPan() ? Qt::OpenHandCursor : Qt::ArrowCursor);
+                    return true;
+                }
+            }
+        }
+        return QDialog::eventFilter(watched, event);
+    }
+
+    void resizeEvent(QResizeEvent* event) override {
+        QDialog::resizeEvent(event);
+        updateDisplayedImage();
+    }
+
+    void keyPressEvent(QKeyEvent* event) override {
+        if (event->key() == Qt::Key_Escape) {
+            accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Plus || event->key() == Qt::Key_Equal) {
+            adjustZoom(1.2);
+            return;
+        }
+        if (event->key() == Qt::Key_Minus) {
+            adjustZoom(1.0 / 1.2);
+            return;
+        }
+        if (event->key() == Qt::Key_0) {
+            m_fitMode = true;
+            m_zoomFactor = 1.0;
+            updateDisplayedImage();
+            return;
+        }
+        QDialog::keyPressEvent(event);
+    }
+
+private:
+    bool canPan() const {
+        if (!m_scroll) return false;
+        return m_scroll->horizontalScrollBar()->maximum() > 0 ||
+               m_scroll->verticalScrollBar()->maximum() > 0;
+    }
+
+    void adjustZoom(double factor) {
+        if (m_baseImage.isNull()) return;
+        m_fitMode = false;
+        m_zoomFactor = std::clamp(m_zoomFactor * factor, 0.5, 4.0);
+        updateDisplayedImage();
+    }
+
+    void updateDisplayedImage() {
+        if (m_baseImage.isNull() || !m_scroll || !m_imageLabel) return;
+        const QImage rotated = rotateThumb(m_baseImage, m_rotation);
+        const qreal dpr = devicePixelRatioF();
+        const QSize availLogical = m_scroll->viewport()->size() - QSize(28, 28);
+        if (availLogical.width() <= 0 || availLogical.height() <= 0) return;
+
+        const QSize fitLogical = rotated.size().scaled(availLogical, Qt::KeepAspectRatio);
+        const QSize finalLogical = m_fitMode ? fitLogical : (fitLogical * m_zoomFactor);
+        const QSize targetPx = finalLogical * dpr;
+
+        QPixmap pm = QPixmap::fromImage(
+            rotated.scaled(targetPx, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        pm.setDevicePixelRatio(dpr);
+        m_imageLabel->setText({});
+        m_imageLabel->setPixmap(pm);
+
+        if (m_zoomLabel) {
+            m_zoomLabel->setText(m_fitMode ? QStringLiteral("Fit")
+                                           : QString("%1%").arg(qRound(m_zoomFactor * 100.0)));
+        }
+        if (!m_panning) {
+            QTimer::singleShot(0, this, [this] {
+                if (m_scroll && !m_panning) {
+                    m_scroll->viewport()->setCursor(canPan() ? Qt::OpenHandCursor : Qt::ArrowCursor);
+                }
+            });
+        }
+    }
+
+    int m_origPageIndex = 0;
+    int m_rotation = 0;
+    bool m_fitMode = true;
+    double m_zoomFactor = 1.0;
+    bool m_panning = false;
+    QPoint m_lastPanPos;
+    QImage m_baseImage;
+    QFrame* m_card = nullptr;
+    QLabel* m_titleLabel = nullptr;
+    QPushButton* m_zoomLabel = nullptr;
+    QScrollArea* m_scroll = nullptr;
+    QLabel* m_imageLabel = nullptr;
+};
 } // namespace
 
 /**
@@ -445,6 +765,7 @@ PageOrganizerWidget::PageOrganizerWidget(DocumentManager* docManager, SettingsSe
     m_grid = new OrganizerGridWidget(this);
     m_grid->onAboutToReorder = [this] { pushUndoSnapshot(); };
     m_grid->onReordered = [this] { relabelAllPages(); };
+    connect(m_grid, &QListWidget::itemActivated, this, &PageOrganizerWidget::previewItem);
     root->addWidget(m_grid, 1);
 
     connect(m_backBtn, &QPushButton::clicked, this, &PageOrganizerWidget::backRequested);
@@ -709,6 +1030,15 @@ void PageOrganizerWidget::moveSelectedToPosition() {
     m_grid->doItemsLayout();
     if (!moving.isEmpty()) m_grid->scrollToItem(moving.first());
     relabelAllPages();
+}
+
+void PageOrganizerWidget::previewItem(QListWidgetItem* item) {
+    if (!item || m_sourcePath.isEmpty()) return;
+    const int origIdx = item->data(kRoleOrigIndex).toInt();
+    const int rot = item->data(kRoleRotation).toInt();
+    const int slot = m_grid->row(item);
+    PagePreviewDialog dlg(m_docManager, m_sourcePath, origIdx, slot, rot, m_settings->theme(), this);
+    dlg.exec();
 }
 
 void PageOrganizerWidget::rotateSelected(int deltaDegrees) {

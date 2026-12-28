@@ -1,6 +1,7 @@
 #include "modules/reader/PdfViewport.hpp"
 #include "settings/ThemeService.hpp"
 
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
 #include <QResizeEvent>
@@ -303,6 +304,12 @@ void PdfViewport::updateScrollBars() {
     verticalScrollBar()->setRange(0, std::max(0, static_cast<int>(std::ceil(m_contentSize.height())) - vh));
     verticalScrollBar()->setPageStep(vh);
     verticalScrollBar()->setSingleStep(48);
+
+    if (!m_panning) {
+        const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
+                                verticalScrollBar()->maximum() > 0;
+        viewport()->setCursor(scrollable ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    }
 }
 
 void PdfViewport::requestVisiblePages() {
@@ -517,6 +524,44 @@ void PdfViewport::wheelEvent(QWheelEvent* event) {
         return;
     }
     QAbstractScrollArea::wheelEvent(event);
+}
+
+void PdfViewport::mousePressEvent(QMouseEvent* event) {
+    const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
+                            verticalScrollBar()->maximum() > 0;
+    if (event->button() == Qt::LeftButton && scrollable) {
+        m_panning = true;
+        m_lastPanPos = event->globalPosition().toPoint();
+        viewport()->setCursor(Qt::ClosedHandCursor);
+        event->accept();
+        return;
+    }
+    QAbstractScrollArea::mousePressEvent(event);
+}
+
+void PdfViewport::mouseMoveEvent(QMouseEvent* event) {
+    if (m_panning) {
+        const QPoint cur = event->globalPosition().toPoint();
+        const QPoint delta = cur - m_lastPanPos;
+        m_lastPanPos = cur;
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
+        event->accept();
+        return;
+    }
+    QAbstractScrollArea::mouseMoveEvent(event);
+}
+
+void PdfViewport::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && m_panning) {
+        m_panning = false;
+        const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
+                                verticalScrollBar()->maximum() > 0;
+        viewport()->setCursor(scrollable ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        event->accept();
+        return;
+    }
+    QAbstractScrollArea::mouseReleaseEvent(event);
 }
 
 } // namespace pdfstudio

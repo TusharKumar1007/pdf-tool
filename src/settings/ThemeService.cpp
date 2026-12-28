@@ -1,17 +1,115 @@
 #include "settings/ThemeService.hpp"
 #include "platform/Platform.hpp"
 
+#include <QAbstractItemView>
 #include <QApplication>
+#include <QComboBox>
+#include <QPainter>
 #include <QPalette>
 #include <QProxyStyle>
+#include <QStyledItemDelegate>
 #include <QWidget>
 
 namespace pdfstudio {
 
 namespace {
+
+AppTheme s_activeTheme = AppTheme::Light;
+
+QColor comboAccentSoft(AppTheme theme) {
+    switch (theme) {
+    case AppTheme::Dark:       return QColor("#1F2F4C");
+    case AppTheme::EyeComfort: return QColor("#E4D4BE");
+    case AppTheme::Light:      return QColor("#E8F0FE");
+    }
+    return QColor("#E8F0FE");
+}
+
+/**
+ * Paints QComboBox popup items with the exact same rounded hover/selected pill
+ * aesthetic as QMenu across Windows 10/11 (Light, Dark, and Eye Comfort themes).
+ */
+class FluentComboItemDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem& option,
+                   const QModelIndex& index) const override {
+        QSize s = QStyledItemDelegate::sizeHint(option, index);
+        s.setHeight(std::max(s.height(), 36));
+        return s;
+    }
+
+    void paint(QPainter* painter,
+               const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+
+        const ThemePalette p = ThemeService::paletteFor(s_activeTheme);
+        const bool isActive = (option.state & QStyle::State_MouseOver) ||
+                              (option.state & QStyle::State_Selected);
+        const bool isEnabled = (option.state & QStyle::State_Enabled);
+
+        const QRectF pillRect = option.rect.adjusted(2, 2, -2, -2);
+        if (isActive && isEnabled) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(comboAccentSoft(s_activeTheme));
+            painter->drawRoundedRect(pillRect, 6.0, 6.0);
+        }
+
+        // Optional item icon
+        int textLeft = option.rect.left() + 12;
+        const QVariant iconVar = index.data(Qt::DecorationRole);
+        if (iconVar.isValid() && !iconVar.isNull()) {
+            const QIcon icon = iconVar.value<QIcon>();
+            const QRect iconRect(option.rect.left() + 10, option.rect.center().y() - 8, 16, 16);
+            icon.paint(painter, iconRect, Qt::AlignCenter,
+                       isEnabled ? QIcon::Normal : QIcon::Disabled);
+            textLeft = iconRect.right() + 10;
+        }
+
+        QFont font = option.font;
+        font.setPointSizeF(9.5);
+        font.setWeight(isActive ? QFont::Medium : QFont::Normal);
+        painter->setFont(font);
+        painter->setPen(!isEnabled ? p.textSecondary : (isActive ? p.accent : p.textPrimary));
+
+        const QRect textRect(textLeft, option.rect.top(),
+                             option.rect.right() - textLeft - 12, option.rect.height());
+        painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
+                          index.data(Qt::DisplayRole).toString());
+
+        painter->restore();
+    }
+};
+
 class NoFocusRectStyle : public QProxyStyle {
 public:
     using QProxyStyle::QProxyStyle;
+
+    void polish(QWidget* widget) override {
+        QProxyStyle::polish(widget);
+        if (auto* combo = qobject_cast<QComboBox*>(widget)) {
+            combo->setCursor(Qt::PointingHandCursor);
+            if (!combo->property("_pdfstudioFluentCombo").toBool()) {
+                combo->setProperty("_pdfstudioFluentCombo", true);
+                combo->setItemDelegate(new FluentComboItemDelegate(combo));
+                if (QAbstractItemView* view = combo->view()) {
+                    view->setMouseTracking(true);
+                    view->setCursor(Qt::PointingHandCursor);
+                    view->viewport()->setMouseTracking(true);
+                    if (QWidget* container = view->parentWidget()) {
+                        container->setWindowFlags(container->windowFlags() |
+                                                  Qt::FramelessWindowHint |
+                                                  Qt::NoDropShadowWindowHint);
+                        container->setAttribute(Qt::WA_TranslucentBackground, true);
+                    }
+                }
+            }
+        }
+    }
+
     void drawPrimitive(PrimitiveElement element,
                        const QStyleOption* option,
                        QPainter* painter,
@@ -357,6 +455,13 @@ QString ThemeService::buildStylesheet(AppTheme theme) {
         QComboBox {
             padding-right: 28px;
         }
+        QComboBox:hover {
+            background-color: %13;
+            border-color: %6;
+        }
+        QComboBox:focus, QComboBox:on {
+            border-color: %6;
+        }
         QComboBox::drop-down {
             subcontrol-origin: padding;
             subcontrol-position: top right;
@@ -372,11 +477,26 @@ QString ThemeService::buildStylesheet(AppTheme theme) {
         QComboBox QAbstractItemView {
             background-color: %8;
             border: 1px solid %4;
-            border-radius: 8px;
-            padding: 4px;
+            border-radius: 10px;
+            padding: 5px;
             selection-background-color: %12;
             selection-color: %6;
             outline: none;
+        }
+        QComboBox QAbstractItemView::item {
+            padding: 7px 12px;
+            margin: 1px 0px;
+            min-height: 20px;
+            border-radius: 6px;
+            color: %2;
+        }
+        QComboBox QAbstractItemView::item:hover {
+            background-color: %12;
+            color: %6;
+        }
+        QComboBox QAbstractItemView::item:selected {
+            background-color: %12;
+            color: %6;
         }
 
         /* Context & Dropdown Menus */
@@ -622,6 +742,7 @@ QString ThemeService::buildStylesheet(AppTheme theme) {
 }
 
 void ThemeService::apply(QApplication& app, QWidget* mainWindow, AppTheme theme) {
+    s_activeTheme = theme;
     static bool s_styleInstalled = false;
     if (!s_styleInstalled) {
         app.setStyle(new NoFocusRectStyle("Fusion"));

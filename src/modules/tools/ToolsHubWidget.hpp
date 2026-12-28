@@ -1,15 +1,21 @@
 #pragma once
 
+#include "modules/compress_pdf/CompressPdfWidget.hpp"
 #include "modules/image_to_pdf/ImageToPdfWidget.hpp"
 #include "modules/merge_pdf/MergePdfWidget.hpp"
 #include "modules/page_organizer/PageOrganizerWidget.hpp"
+#include "modules/pdf_to_images/PdfToImagesWidget.hpp"
+#include "modules/rotate_crop/RotateCropWidget.hpp"
 #include "modules/split_pdf/SplitPdfWidget.hpp"
 #include "services/DocumentManager.hpp"
 #include "settings/SettingsService.hpp"
 
+#include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStackedWidget>
+#include <QVector>
 #include <QWidget>
 #include <functional>
 
@@ -20,7 +26,10 @@ enum class PdfToolId : int {
     ImageToPdf = 1,
     MergePdf = 2,
     SplitPdf = 3,
-    PageOrganizer = 4
+    PageOrganizer = 4,
+    PdfToImages = 5,
+    CompressPdf = 6,
+    RotateCrop = 7
 };
 
 class ToolsHubWidget : public QWidget {
@@ -38,26 +47,41 @@ public:
     bool handleUndoShortcut();
     bool handleRedoShortcut();
 
+protected:
+    void showEvent(QShowEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+
 signals:
     void openGeneratedPdfRequested(const QString& pdfPath);
     void notifyRequested(const QString& message, int level);
 
 private:
     QWidget* buildHubPage();
+    void reflowHubGrid();
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
     QStackedWidget* m_stack = nullptr;
+    QGridLayout* m_hubGrid = nullptr;
+    QScrollArea* m_hubScroll = nullptr;
+    QVector<QWidget*> m_hubCards;
+    int m_hubCols = 0;
 
     QLabel* m_imgIcon = nullptr;
     QLabel* m_mergeIcon = nullptr;
     QLabel* m_splitIcon = nullptr;
     QLabel* m_orgIcon = nullptr;
+    QLabel* m_pdfToImgIcon = nullptr;
+    QLabel* m_compressIcon = nullptr;
+    QLabel* m_rotateCropIcon = nullptr;
 
     ImageToPdfWidget* m_imageToPdf = nullptr;
     MergePdfWidget* m_mergePdf = nullptr;
     SplitPdfWidget* m_splitPdf = nullptr;
     PageOrganizerWidget* m_pageOrganizer = nullptr;
+    PdfToImagesWidget* m_pdfToImages = nullptr;
+    CompressPdfWidget* m_compressPdf = nullptr;
+    RotateCropWidget* m_rotateCrop = nullptr;
 };
 
 } // namespace pdfstudio

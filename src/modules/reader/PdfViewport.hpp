@@ -59,6 +59,9 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
     void scrollContentsBy(int dx, int dy) override;
     void wheelEvent(QWheelEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
 
 private:
     struct PageRectItem {
@@ -92,6 +95,8 @@ private:
     QVector<SearchMatch> m_searchMatches;
     int m_activeMatchIndex = -1;
     QTimer m_resizeRenderTimer;
+    bool m_panning = false;
+    QPoint m_lastPanPos;
 
     static constexpr double kPageGap = 18.0;
     static constexpr double kMargin = 24.0;

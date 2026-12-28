@@ -249,6 +249,9 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
         QAction* mergeAct = menu.addAction(Icons::get(IconId::Merge, p.accent, 16), "Merge PDFs");
         QAction* splitAct = menu.addAction(Icons::get(IconId::Split, p.accent, 16), "Split PDF");
         QAction* orgAct = menu.addAction(Icons::get(IconId::Layers, p.accent, 16), "Page Organizer");
+        QAction* imgAct = menu.addAction(Icons::get(IconId::Image, p.accent, 16), "PDF to Images");
+        QAction* compAct = menu.addAction(Icons::get(IconId::FitPage, p.accent, 16), "Compress PDF");
+        QAction* rotAct = menu.addAction(Icons::get(IconId::RotateCw, p.accent, 16), "Rotate & Crop");
         QAction* chosen = menu.exec(m_toolsBtn->mapToGlobal(QPoint(0, m_toolsBtn->height() + 4)));
         if (chosen == mergeAct) {
             emit openInToolRequested(2, m_info.filePath);
@@ -256,6 +259,12 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
             emit openInToolRequested(3, m_info.filePath);
         } else if (chosen == orgAct) {
             emit openInToolRequested(4, m_info.filePath);
+        } else if (chosen == imgAct) {
+            emit openInToolRequested(5, m_info.filePath);
+        } else if (chosen == compAct) {
+            emit openInToolRequested(6, m_info.filePath);
+        } else if (chosen == rotAct) {
+            emit openInToolRequested(7, m_info.filePath);
         }
     });
     connect(m_infoBtn, &QPushButton::clicked, this, &DocumentTabWidget::showDocumentInfoDialog);

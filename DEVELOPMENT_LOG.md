@@ -146,4 +146,9 @@ Chronological engineering log documenting audits, decisions, milestones, and tes
   - Updated `README.md` and `ROADMAP.md` marking **Stage 1 complete**.
 
 ### Next Step
-- **Stage 2 — Everyday PDF Productivity** approved to begin planning (PDF to JPG/PNG, image extraction, compression, rotate/crop, metadata viewer/editor, watermarks, page numbering, password protection).
+- **Stage 2 — Everyday PDF Productivity** in progress:
+  - **Phase 1 (Complete):** Added `PdfImageExporter` (PDFium page→PNG/JPG at 96/150/300 DPI with page ranges + cancel; QPDF lossless embedded image extraction) and `PdfToImagesWidget`.
+  - **Phase 2 (Complete):** Added `PdfOptimizeEngine` (3-profile compression with strict-smaller image replacement, lossless rotate, and CropBox crop), `CompressPdfWidget` (before/after savings summary), and `RotateCropWidget` (live crop overlay preview).
+  - **UI & UX Polish:** Added global `FluentComboItemDelegate` in `ThemeService.cpp` (rounded hover pills on every `QComboBox` matching `QMenu`), responsive scrollable `ToolsHubWidget` (1/2/3 columns), live search + Clear confirmation in `HomeWidget`, high-resolution `PagePreviewDialog` lightbox (`Ctrl+Wheel` zoom, click-drag pan, click-outside-to-close, rotation), and click-and-drag panning in `PdfViewport`.
+  - **Tests:** **20 / 20 GoogleTest passed (1.44 s)**; `Release` x64 clean (0 errors, 0 warnings).
+  - **Next:** Stage 2 — Phase 3 (Metadata Viewer/Editor + Watermarks & Page Numbering).
