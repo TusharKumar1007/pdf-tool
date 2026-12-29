@@ -121,12 +121,14 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     // Layout & reading mode selectors
     m_layoutCombo = new QComboBox(toolbar);
     m_layoutCombo->addItems({"Continuous", "Single Page", "Two Page"});
-    m_layoutCombo->setFixedWidth(134);
+    m_layoutCombo->setMinimumWidth(148);
+    m_layoutCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_layoutCombo->setToolTip("Page layout");
 
     m_modeCombo = new QComboBox(toolbar);
     m_modeCombo->addItems({"Light", "Dark", "Eye Comfort"});
-    m_modeCombo->setFixedWidth(124);
+    m_modeCombo->setMinimumWidth(152);
+    m_modeCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_modeCombo->setCurrentIndex(static_cast<int>(settings->defaultReadingMode()));
     m_modeCombo->setToolTip("Non-destructive reading mode");
 
@@ -251,7 +253,10 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
         QAction* orgAct = menu.addAction(Icons::get(IconId::Layers, p.accent, 16), "Page Organizer");
         QAction* imgAct = menu.addAction(Icons::get(IconId::Image, p.accent, 16), "PDF to Images");
         QAction* compAct = menu.addAction(Icons::get(IconId::FitPage, p.accent, 16), "Compress PDF");
-        QAction* rotAct = menu.addAction(Icons::get(IconId::RotateCw, p.accent, 16), "Rotate & Crop");
+        QAction* rotAct = menu.addAction(Icons::get(IconId::RotateCw, p.accent, 16), "Rotate && Crop");
+        QAction* metaAct = menu.addAction(Icons::get(IconId::Info, p.accent, 16), "Metadata Editor");
+        QAction* stampAct = menu.addAction(Icons::get(IconId::Palette, p.accent, 16), "Watermark && Numbers");
+        QAction* protAct = menu.addAction(Icons::get(IconId::FilePdf, p.accent, 16), "Protect && Unlock");
         QAction* chosen = menu.exec(m_toolsBtn->mapToGlobal(QPoint(0, m_toolsBtn->height() + 4)));
         if (chosen == mergeAct) {
             emit openInToolRequested(2, m_info.filePath);
@@ -265,6 +270,12 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
             emit openInToolRequested(6, m_info.filePath);
         } else if (chosen == rotAct) {
             emit openInToolRequested(7, m_info.filePath);
+        } else if (chosen == metaAct) {
+            emit openInToolRequested(8, m_info.filePath);
+        } else if (chosen == stampAct) {
+            emit openInToolRequested(9, m_info.filePath);
+        } else if (chosen == protAct) {
+            emit openInToolRequested(10, m_info.filePath);
         }
     });
     connect(m_infoBtn, &QPushButton::clicked, this, &DocumentTabWidget::showDocumentInfoDialog);

@@ -3,10 +3,13 @@
 #include "modules/compress_pdf/CompressPdfWidget.hpp"
 #include "modules/image_to_pdf/ImageToPdfWidget.hpp"
 #include "modules/merge_pdf/MergePdfWidget.hpp"
+#include "modules/metadata/MetadataWidget.hpp"
 #include "modules/page_organizer/PageOrganizerWidget.hpp"
 #include "modules/pdf_to_images/PdfToImagesWidget.hpp"
+#include "modules/protect_pdf/ProtectPdfWidget.hpp"
 #include "modules/rotate_crop/RotateCropWidget.hpp"
 #include "modules/split_pdf/SplitPdfWidget.hpp"
+#include "modules/stamp_pdf/StampPdfWidget.hpp"
 #include "services/DocumentManager.hpp"
 #include "settings/SettingsService.hpp"
 
@@ -29,7 +32,10 @@ enum class PdfToolId : int {
     PageOrganizer = 4,
     PdfToImages = 5,
     CompressPdf = 6,
-    RotateCrop = 7
+    RotateCrop = 7,
+    Metadata = 8,
+    StampPdf = 9,
+    ProtectPdf = 10
 };
 
 class ToolsHubWidget : public QWidget {
@@ -42,6 +48,8 @@ public:
     void applyTheme(AppTheme theme);
     void setFileOpenChecker(std::function<bool(const QString&)> fn);
     void setCloseOpenFileFn(std::function<bool(const QString&)> fn);
+    void setPdfResolverFn(std::function<QString(const QString&)> fn);
+    void setSaveBackFn(std::function<QString(const QString&)> fn);
     bool handleOpenShortcut();
     bool handleSaveShortcut();
     bool handleUndoShortcut();
@@ -61,6 +69,7 @@ private:
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
+    std::function<QString(const QString&)> m_resolvePdfFn;
     QStackedWidget* m_stack = nullptr;
     QGridLayout* m_hubGrid = nullptr;
     QScrollArea* m_hubScroll = nullptr;
@@ -74,6 +83,9 @@ private:
     QLabel* m_pdfToImgIcon = nullptr;
     QLabel* m_compressIcon = nullptr;
     QLabel* m_rotateCropIcon = nullptr;
+    QLabel* m_metadataIcon = nullptr;
+    QLabel* m_stampIcon = nullptr;
+    QLabel* m_protectIcon = nullptr;
 
     ImageToPdfWidget* m_imageToPdf = nullptr;
     MergePdfWidget* m_mergePdf = nullptr;
@@ -82,6 +94,9 @@ private:
     PdfToImagesWidget* m_pdfToImages = nullptr;
     CompressPdfWidget* m_compressPdf = nullptr;
     RotateCropWidget* m_rotateCrop = nullptr;
+    MetadataWidget* m_metadata = nullptr;
+    StampPdfWidget* m_stampPdf = nullptr;
+    ProtectPdfWidget* m_protectPdf = nullptr;
 };
 
 } // namespace pdfstudio

@@ -44,7 +44,10 @@ ReaderWidget::ReaderWidget(DocumentManager* docManager,
         QAction* orgAct = menu.addAction(Icons::get(IconId::Layers, p.accent, 16), "Open in Page Organizer");
         QAction* imgAct = menu.addAction(Icons::get(IconId::Image, p.accent, 16), "Open in PDF to Images");
         QAction* compAct = menu.addAction(Icons::get(IconId::FitPage, p.accent, 16), "Open in Compress PDF");
-        QAction* rotAct = menu.addAction(Icons::get(IconId::RotateCw, p.accent, 16), "Open in Rotate & Crop");
+        QAction* rotAct = menu.addAction(Icons::get(IconId::RotateCw, p.accent, 16), "Open in Rotate && Crop");
+        QAction* metaAct = menu.addAction(Icons::get(IconId::Info, p.accent, 16), "Open in Metadata Editor");
+        QAction* stampAct = menu.addAction(Icons::get(IconId::Palette, p.accent, 16), "Open in Watermark && Numbers");
+        QAction* protAct = menu.addAction(Icons::get(IconId::FilePdf, p.accent, 16), "Open in Protect && Unlock");
         menu.addSeparator();
         QAction* closeAct = menu.addAction("Close Tab");
 
@@ -61,6 +64,12 @@ ReaderWidget::ReaderWidget(DocumentManager* docManager,
             emit openInToolRequested(6, filePath);
         } else if (chosen == rotAct) {
             emit openInToolRequested(7, filePath);
+        } else if (chosen == metaAct) {
+            emit openInToolRequested(8, filePath);
+        } else if (chosen == stampAct) {
+            emit openInToolRequested(9, filePath);
+        } else if (chosen == protAct) {
+            emit openInToolRequested(10, filePath);
         } else if (chosen == closeAct) {
             const uint64_t id = tab->docId();
             m_tabs->removeTab(idx);

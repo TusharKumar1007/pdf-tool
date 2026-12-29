@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(PdfStudio
-    VERSION 2.0.0
+    VERSION 2.1.0
     DESCRIPTION "Modern, high-performance offline-first PDF desktop application"
     LANGUAGES CXX
 )
@@ -56,6 +56,10 @@ add_library(pdfstudio_core STATIC
     src/engines/pdf/QpdfEngine.cpp
     src/engines/pdf/PdfOptimizeEngine.hpp
     src/engines/pdf/PdfOptimizeEngine.cpp
+    src/engines/pdf/PdfMetadataAndStampEngine.hpp
+    src/engines/pdf/PdfMetadataAndStampEngine.cpp
+    src/engines/pdf/PdfSecurityEngine.hpp
+    src/engines/pdf/PdfSecurityEngine.cpp
     src/engines/image/ImageToPdfWriter.hpp
     src/engines/image/ImageToPdfWriter.cpp
     src/engines/image/PdfImageExporter.hpp
@@ -103,6 +107,8 @@ add_executable(PdfStudio WIN32
     src/ui/Icons.cpp
     src/ui/MainWindow.hpp
     src/ui/MainWindow.cpp
+    src/ui/PasswordDialog.hpp
+    src/ui/PasswordDialog.cpp
     src/ui/SidebarWidget.hpp
     src/ui/SidebarWidget.cpp
     src/ui/ToastBanner.hpp
@@ -135,6 +141,12 @@ add_executable(PdfStudio WIN32
     src/modules/compress_pdf/CompressPdfWidget.cpp
     src/modules/rotate_crop/RotateCropWidget.hpp
     src/modules/rotate_crop/RotateCropWidget.cpp
+    src/modules/metadata/MetadataWidget.hpp
+    src/modules/metadata/MetadataWidget.cpp
+    src/modules/stamp_pdf/StampPdfWidget.hpp
+    src/modules/stamp_pdf/StampPdfWidget.cpp
+    src/modules/protect_pdf/ProtectPdfWidget.hpp
+    src/modules/protect_pdf/ProtectPdfWidget.cpp
     src/modules/tools/ToolsHubWidget.hpp
     src/modules/tools/ToolsHubWidget.cpp
     assets/resources.qrc

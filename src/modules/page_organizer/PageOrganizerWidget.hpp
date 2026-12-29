@@ -26,6 +26,8 @@ public:
     void applyTheme(AppTheme theme);
     void setFileOpenChecker(std::function<bool(const QString&)> fn);
     void setCloseOpenFileFn(std::function<bool(const QString&)> fn);
+    void setPdfResolverFn(std::function<QString(const QString&)> fn);
+    void setSaveBackFn(std::function<QString(const QString&)> fn);
     void openSourcePdf();
     void loadPdfPath(const QString& path);
     void saveInPlace();
@@ -67,6 +69,8 @@ private:
     SettingsService* m_settings = nullptr;
     std::function<bool(const QString&)> m_isFileOpenFn;
     std::function<bool(const QString&)> m_closeOpenFileFn;
+    std::function<QString(const QString&)> m_resolvePdfFn;
+    std::function<QString(const QString&)> m_saveBackFn;
 
     QString m_sourcePath;
     int m_origPageCount = 0;

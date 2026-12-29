@@ -797,6 +797,14 @@ void PageOrganizerWidget::setCloseOpenFileFn(std::function<bool(const QString&)>
     m_closeOpenFileFn = std::move(fn);
 }
 
+void PageOrganizerWidget::setPdfResolverFn(std::function<QString(const QString&)> fn) {
+    m_resolvePdfFn = std::move(fn);
+}
+
+void PageOrganizerWidget::setSaveBackFn(std::function<QString(const QString&)> fn) {
+    m_saveBackFn = std::move(fn);
+}
+
 void PageOrganizerWidget::applyTheme(AppTheme theme) {
     const ThemePalette p = ThemeService::paletteFor(theme);
     m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
@@ -835,7 +843,9 @@ void PageOrganizerWidget::openSourcePdf() {
     if (!path.isEmpty()) loadPdfPath(path);
 }
 
-void PageOrganizerWidget::loadPdfPath(const QString& path) {
+void PageOrganizerWidget::loadPdfPath(const QString& rawPath) {
+    const QString path = m_resolvePdfFn ? m_resolvePdfFn(rawPath) : rawPath;
+    if (path.isEmpty()) return;
     QpdfEngine qpdf;
     const auto pcRes = qpdf.getPageCount(path);
     if (pcRes.isErr()) {
@@ -1160,9 +1170,13 @@ void PageOrganizerWidget::saveInPlace() {
             m_saveInPlaceBtn->setEnabled(true);
             m_saveBtn->setEnabled(true);
             if (res.isOk()) {
-                emit notifyRequested(QString("Saved changes in place to %1").arg(QFileInfo(src).fileName()), 1);
+                const QString finalPath = m_saveBackFn ? m_saveBackFn(src) : src;
+                if (finalPath.isEmpty()) {
+                    return;
+                }
+                emit notifyRequested(QString("Saved changes in place to %1").arg(QFileInfo(finalPath).fileName()), 1);
                 loadPdfPath(src);
-                emit openGeneratedPdfRequested(src);
+                emit openGeneratedPdfRequested(finalPath);
             } else {
                 emit notifyRequested(QString("Save in place failed: %1").arg(res.error().message), 3);
             }

@@ -25,14 +25,15 @@ Every stage must be built, tested, benchmarked, documented, and **explicitly app
 - [x] **Page Organizer:** Uniform-canvas thumbnail grid, multi-select, drag-drop reorder with auto-scroll, rotate, delete, extract, undo/redo, Save As & Save In-Place (`Ctrl+S` with auto-reopen)
 - [x] **Quality & Release:** 15/15 automated GoogleTest unit tests, performance benchmarks, reproducible `windeployqt` + Inno Setup installer (`pdf_studio_setup.exe`) + portable `.zip` (`PdfStudio-win64-portable.zip`)
 
-## Stage 2 — Everyday PDF Productivity *(Current — Planning)*
-- PDF to JPG / PNG & embedded image extraction
-- PDF compression (with size/quality profiles)
-- Rotate, crop, metadata viewer & editor
-- Watermarks & page numbering
-- Password protection (encrypt/decrypt) & document properties
+## Stage 2 — Everyday PDF Productivity *(Complete — v2.1.0)*
+- [x] PDF to JPG / PNG & embedded image extraction (lossless JPEG pass-through + RGB/Gray/CMYK→PNG)
+- [x] PDF compression (High Quality / Balanced / Smallest Size with before/after savings)
+- [x] Lossless rotate & crop (with live crop overlay preview)
+- [x] Metadata viewer & editor (`Title`, `Author`, `Subject`, `Keywords`, `Creator`, `Producer`)
+- [x] Watermarks & page numbering (with live HiDPI preview)
+- [x] Password protection (AES-256 encrypt/unlock, password-first verify, universal protected-PDF editing across all tools with re-encrypted save-back)
 
-## Stage 3 — Reading & Annotation
+## Stage 3 — Reading & Annotation *(Current — Ready to Plan)*
 - Highlight, underline, strikethrough, sticky notes, text boxes, freehand ink, shapes
 - Bookmarks & Table of Contents sidebar navigation
 - Annotation management panel & saving compliant PDF annotations

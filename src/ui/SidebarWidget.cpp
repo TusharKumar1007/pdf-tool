@@ -80,7 +80,7 @@ SidebarWidget::SidebarWidget(QWidget* parent) : QWidget(parent) {
     layout->addStretch(1);
     layout->addWidget(m_settingsBtn);
 
-    auto* version = new QLabel("v2.0.0 · Offline-first", this);
+    auto* version = new QLabel("v2.1.0 · Offline-first", this);
     version->setObjectName("SecondaryText");
     version->setStyleSheet("font-size: 11px; padding: 6px 10px 0px 10px;");
     layout->addWidget(version);

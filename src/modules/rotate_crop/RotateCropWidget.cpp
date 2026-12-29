@@ -263,6 +263,10 @@ void RotateCropWidget::setFileOpenChecker(std::function<bool(const QString&)> fn
     m_isFileOpenFn = std::move(fn);
 }
 
+void RotateCropWidget::setPdfResolverFn(std::function<QString(const QString&)> fn) {
+    m_resolvePdfFn = std::move(fn);
+}
+
 void RotateCropWidget::applyTheme(AppTheme theme) {
     const ThemePalette p = ThemeService::paletteFor(theme);
     m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
@@ -322,7 +326,9 @@ void RotateCropWidget::chooseSourcePdf() {
     if (!path.isEmpty()) loadSourcePdf(path);
 }
 
-void RotateCropWidget::loadSourcePdf(const QString& path) {
+void RotateCropWidget::loadSourcePdf(const QString& rawPath) {
+    if (rawPath.isEmpty()) return;
+    const QString path = m_resolvePdfFn ? m_resolvePdfFn(rawPath) : rawPath;
     if (path.isEmpty()) return;
     QpdfEngine qpdf;
     const auto pcRes = qpdf.getPageCount(path);

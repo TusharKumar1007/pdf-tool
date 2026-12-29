@@ -2,7 +2,7 @@
 
 A fast, modern, offline-first desktop PDF productivity application built with **C++20**, **Qt 6 Widgets**, **PDFium**, and **QPDF**.
 
-> **Version:** `v2.0.0` (Windows 10 1809+ / Windows 11 x64)  
+> **Version:** `v2.1.0` (Windows 10 1809+ / Windows 11 x64)  
 > **Privacy:** 100% offline processing — no uploads, no telemetry, no accounts.
 
 ---
@@ -28,7 +28,13 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Image to PDF:** JPG, JPEG, PNG, BMP, TIFF, WEBP — live cached preview, instant zero-lag rotation, drag-and-drop reordering, A4/A3/Letter/Legal/Original, Auto/Portrait/Landscape, Fit/Fill/Stretch, custom margins (mm), JPEG quality slider, background color, one-image-per-page or 2×2 grid, progress & cancellation, fast lossless JPEG `/DCTDecode` pass-through
 - **Merge PDFs:** Lossless QPDF merge, async page counts & file sizes, first-page preview, drag-and-drop and Up/Down reordering
 - **Split PDF:** Extract pages (`Save As…` prompt), split by custom range groups (`1-3, 5, 8-10`), or split every N pages with configurable filename prefix & overwrite confirmation
-- **Page Organizer:** Custom reflowing thumbnail grid with uniform-canvas thumbnails (zero ghost boxes on mixed orientations), smooth drag-and-drop auto-scroll, multi-select (`Ctrl+Click` / `Shift+Click`), Move Left/Right, **Move to…** position jump, instant rotate, delete, extract selected, Reset, **Save As…**, and **Save In-Place** (`Ctrl+S` with confirmation and automatic reopen in Reader)
+- **Page Organizer:** Custom reflowing thumbnail grid with uniform-canvas thumbnails (zero ghost boxes on mixed orientations), smooth drag-and-drop auto-scroll, multi-select (`Ctrl+Click` / `Shift+Click`), Move Left/Right, **Move to…** position jump, high-res preview lightbox (`Double-click` / `Enter`, `Ctrl+Wheel` zoom, click-drag pan, click-outside-to-close, rotation), instant rotate, delete, extract selected, Reset, **Save As…**, and **Save In-Place** (`Ctrl+S` with confirmation and automatic reopen in Reader)
+- **PDF to Images:** Export PDF pages to **PNG / JPG** at `96 / 150 / 300 DPI` with page ranges, JPG quality slider, progress & cancel, **Open Output Folder**, plus lossless **Extract Embedded Images** (raw JPEG pass-through + RGB/Gray/CMYK→PNG)
+- **Compress PDF:** Three profiles (`High Quality` lossless, `Balanced`, `Smallest Size`) with strict-smaller image optimization and exact **Before → After** size savings summary
+- **Rotate & Crop:** Lossless page rotation (`90° / 180° / 270°`) and margin cropping (`mm`) with a **live crop overlay preview** and page range selection
+- **Metadata Editor:** View and edit `Title`, `Author`, `Subject`, `Keywords`, `Creator`, and `Producer` with **Clear Fields**, **Save As…**, and **Save In-Place** (`Ctrl+S`)
+- **Watermark & Page Numbers:** Customizable text watermarks (font size, angle, opacity, color) and formatted page numbers (`1`, `Page 1`, `Page 1 of N`, 6 positions, margin, start number) with **live HiDPI preview**
+- **Protect & Unlock:** **AES-256 (R6)** password encryption with print/copy/edit permissions, password-first verification before Save As, auto-detection of locked PDFs, **RAM-only session password cache**, and seamless editing of password-protected PDFs across all tools (saving back re-encrypted to the original file!)
 - **Lightweight Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Instant snapshot-based undo/redo across **Page Organizer**, **Image to PDF**, and **Merge PDFs**
 
 ---
@@ -92,7 +98,7 @@ pwsh -File scripts/package.ps1
 - Portable zip output: `out/PdfStudio-win64-portable.zip`
 - Inno Setup installer script: `installer/installer.iss` → compiles to **`out/pdf_studio_setup.exe`** (automatically invoked if `ISCC.exe` is installed, or open `installer/installer.iss` in Inno Setup Compiler and press **Compile**).
 
-> **OS Architecture Note:** The `v2.0.0` release builds with official **Qt 6.8.2 x64**, **PDFium win-x64**, and **QPDF msvc64**, targeting **64-bit Windows 10 (1809+) and Windows 11**. A 64-bit executable cannot run on 32-bit Windows; see `installer/installer_x86_legacy_template.iss` for a future separate 32-bit build template.
+> **OS Architecture Note:** The `v2.1.0` release builds with official **Qt 6.8.2 x64**, **PDFium win-x64**, and **QPDF msvc64**, targeting **64-bit Windows 10 (1809+) and Windows 11**. A 64-bit executable cannot run on 32-bit Windows; see `installer/installer_x86_legacy_template.iss` for a future separate 32-bit build template.
 
 ---
 

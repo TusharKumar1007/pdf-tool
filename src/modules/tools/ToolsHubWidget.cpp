@@ -30,6 +30,9 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
     m_pdfToImages = new PdfToImagesWidget(docManager, settings, m_stack);
     m_compressPdf = new CompressPdfWidget(docManager, settings, m_stack);
     m_rotateCrop = new RotateCropWidget(docManager, settings, m_stack);
+    m_metadata = new MetadataWidget(docManager, settings, m_stack);
+    m_stampPdf = new StampPdfWidget(docManager, settings, m_stack);
+    m_protectPdf = new ProtectPdfWidget(docManager, settings, m_stack);
 
     for (QWidget* page : {hubPage,
                           static_cast<QWidget*>(m_imageToPdf),
@@ -38,7 +41,10 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
                           static_cast<QWidget*>(m_pageOrganizer),
                           static_cast<QWidget*>(m_pdfToImages),
                           static_cast<QWidget*>(m_compressPdf),
-                          static_cast<QWidget*>(m_rotateCrop)}) {
+                          static_cast<QWidget*>(m_rotateCrop),
+                          static_cast<QWidget*>(m_metadata),
+                          static_cast<QWidget*>(m_stampPdf),
+                          static_cast<QWidget*>(m_protectPdf)}) {
         page->setMinimumSize(0, 0);
         page->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
         m_stack->addWidget(page);
@@ -60,6 +66,9 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
     wireTool(m_pdfToImages);
     wireTool(m_compressPdf);
     wireTool(m_rotateCrop);
+    wireTool(m_metadata);
+    wireTool(m_stampPdf);
+    wireTool(m_protectPdf);
 
     applyTheme(settings->theme());
 }
@@ -175,6 +184,24 @@ QWidget* ToolsHubWidget::buildHubPage() {
                                "Open Rotate && Crop",
                                PdfToolId::RotateCrop));
 
+    m_hubCards.append(makeCard(&m_metadataIcon,
+                               "Metadata Editor",
+                               "View and edit PDF document properties including Title, Author, Subject, Keywords, Creator, and Producer.",
+                               "Open Metadata Editor",
+                               PdfToolId::Metadata));
+
+    m_hubCards.append(makeCard(&m_stampIcon,
+                               "Watermark & Page Numbers",
+                               "Add customizable diagonal text watermarks or formatted page numbers with opacity, color, position, and live preview.",
+                               "Open Watermark && Numbers",
+                               PdfToolId::StampPdf));
+
+    m_hubCards.append(makeCard(&m_protectIcon,
+                               "Protect & Unlock",
+                               "Encrypt PDFs with AES-256 passwords and print/copy/edit permissions, or unlock password-protected PDFs safely offline.",
+                               "Open Protect && Unlock",
+                               PdfToolId::ProtectPdf));
+
     root->addLayout(m_hubGrid);
     root->addStretch(1);
 
@@ -225,32 +252,68 @@ void ToolsHubWidget::openTool(PdfToolId tool) {
 }
 
 void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
-    m_stack->setCurrentIndex(static_cast<int>(tool));
     if (pdfPath.isEmpty()) {
+        m_stack->setCurrentIndex(static_cast<int>(tool));
         return;
     }
+
+    // Protect & Unlock intentionally receives the original encrypted file
+    QString effectivePath = pdfPath;
+    if (tool != PdfToolId::ProtectPdf && m_resolvePdfFn) {
+        effectivePath = m_resolvePdfFn(pdfPath);
+        if (effectivePath.isEmpty()) {
+            return; // User cancelled password prompt
+        }
+    }
+
+    m_stack->setCurrentIndex(static_cast<int>(tool));
     switch (tool) {
     case PdfToolId::MergePdf:
-        m_mergePdf->addPdfFiles({pdfPath});
+        m_mergePdf->addPdfFiles({effectivePath});
         break;
     case PdfToolId::SplitPdf:
-        m_splitPdf->loadSourcePdf(pdfPath);
+        m_splitPdf->loadSourcePdf(effectivePath);
         break;
     case PdfToolId::PageOrganizer:
-        m_pageOrganizer->loadPdfPath(pdfPath);
+        m_pageOrganizer->loadPdfPath(effectivePath);
         break;
     case PdfToolId::PdfToImages:
-        m_pdfToImages->loadSourcePdf(pdfPath);
+        m_pdfToImages->loadSourcePdf(effectivePath);
         break;
     case PdfToolId::CompressPdf:
-        m_compressPdf->loadSourcePdf(pdfPath);
+        m_compressPdf->loadSourcePdf(effectivePath);
         break;
     case PdfToolId::RotateCrop:
-        m_rotateCrop->loadSourcePdf(pdfPath);
+        m_rotateCrop->loadSourcePdf(effectivePath);
+        break;
+    case PdfToolId::Metadata:
+        m_metadata->loadSourcePdf(effectivePath);
+        break;
+    case PdfToolId::StampPdf:
+        m_stampPdf->loadSourcePdf(effectivePath);
+        break;
+    case PdfToolId::ProtectPdf:
+        m_protectPdf->loadSourcePdf(effectivePath);
         break;
     default:
         break;
     }
+}
+
+void ToolsHubWidget::setPdfResolverFn(std::function<QString(const QString&)> fn) {
+    m_resolvePdfFn = fn;
+    m_splitPdf->setPdfResolverFn(fn);
+    m_pageOrganizer->setPdfResolverFn(fn);
+    m_pdfToImages->setPdfResolverFn(fn);
+    m_compressPdf->setPdfResolverFn(fn);
+    m_rotateCrop->setPdfResolverFn(fn);
+    m_metadata->setPdfResolverFn(fn);
+    m_stampPdf->setPdfResolverFn(std::move(fn));
+}
+
+void ToolsHubWidget::setSaveBackFn(std::function<QString(const QString&)> fn) {
+    m_pageOrganizer->setSaveBackFn(fn);
+    m_metadata->setSaveBackFn(std::move(fn));
 }
 
 void ToolsHubWidget::setFileOpenChecker(std::function<bool(const QString&)> fn) {
@@ -261,18 +324,27 @@ void ToolsHubWidget::setFileOpenChecker(std::function<bool(const QString&)> fn) 
     m_pdfToImages->setFileOpenChecker(fn);
     m_compressPdf->setFileOpenChecker(fn);
     m_rotateCrop->setFileOpenChecker(fn);
+    m_metadata->setFileOpenChecker(fn);
+    m_stampPdf->setFileOpenChecker(fn);
+    m_protectPdf->setFileOpenChecker(fn);
 }
 
 void ToolsHubWidget::setCloseOpenFileFn(std::function<bool(const QString&)> fn) {
-    m_pageOrganizer->setCloseOpenFileFn(std::move(fn));
+    m_pageOrganizer->setCloseOpenFileFn(fn);
+    m_metadata->setCloseOpenFileFn(std::move(fn));
 }
 
 bool ToolsHubWidget::handleSaveShortcut() {
-    if (static_cast<PdfToolId>(m_stack->currentIndex()) == PdfToolId::PageOrganizer) {
+    switch (static_cast<PdfToolId>(m_stack->currentIndex())) {
+    case PdfToolId::PageOrganizer:
         m_pageOrganizer->saveInPlace();
         return true;
+    case PdfToolId::Metadata:
+        m_metadata->saveInPlace();
+        return true;
+    default:
+        return false;
     }
-    return false;
 }
 
 bool ToolsHubWidget::handleUndoShortcut() {
@@ -330,6 +402,15 @@ bool ToolsHubWidget::handleOpenShortcut() {
     case PdfToolId::RotateCrop:
         m_rotateCrop->chooseSourcePdf();
         return true;
+    case PdfToolId::Metadata:
+        m_metadata->chooseSourcePdf();
+        return true;
+    case PdfToolId::StampPdf:
+        m_stampPdf->chooseSourcePdf();
+        return true;
+    case PdfToolId::ProtectPdf:
+        m_protectPdf->chooseSourcePdf();
+        return true;
     case PdfToolId::Hub:
     default:
         return false;
@@ -345,6 +426,9 @@ void ToolsHubWidget::applyTheme(AppTheme theme) {
     if (m_pdfToImgIcon)   m_pdfToImgIcon->setPixmap(Icons::get(IconId::Image, p.accent, 24).pixmap(24, 24));
     if (m_compressIcon)   m_compressIcon->setPixmap(Icons::get(IconId::FitPage, p.accent, 24).pixmap(24, 24));
     if (m_rotateCropIcon) m_rotateCropIcon->setPixmap(Icons::get(IconId::RotateCw, p.accent, 24).pixmap(24, 24));
+    if (m_metadataIcon)   m_metadataIcon->setPixmap(Icons::get(IconId::Info, p.accent, 24).pixmap(24, 24));
+    if (m_stampIcon)      m_stampIcon->setPixmap(Icons::get(IconId::Palette, p.accent, 24).pixmap(24, 24));
+    if (m_protectIcon)    m_protectIcon->setPixmap(Icons::get(IconId::FilePdf, p.accent, 24).pixmap(24, 24));
 
     m_imageToPdf->applyTheme(theme);
     m_mergePdf->applyTheme(theme);
@@ -353,6 +437,9 @@ void ToolsHubWidget::applyTheme(AppTheme theme) {
     m_pdfToImages->applyTheme(theme);
     m_compressPdf->applyTheme(theme);
     m_rotateCrop->applyTheme(theme);
+    m_metadata->applyTheme(theme);
+    m_stampPdf->applyTheme(theme);
+    m_protectPdf->applyTheme(theme);
 }
 
 } // namespace pdfstudio

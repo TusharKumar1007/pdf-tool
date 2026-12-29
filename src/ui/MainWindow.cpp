@@ -1,16 +1,19 @@
 #include "ui/MainWindow.hpp"
 #include "core/FileSafety.hpp"
+#include "engines/pdf/PdfSecurityEngine.hpp"
 #include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
+#include "ui/PasswordDialog.hpp"
 
 #include <QApplication>
+#include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QIcon>
-#include <QInputDialog>
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QMimeData>
@@ -18,9 +21,147 @@
 #include <QSpinBox>
 #include <QStatusBar>
 #include <QUrl>
+#include <QUuid>
 #include <QVBoxLayout>
 
 namespace pdfstudio {
+
+MainWindow::~MainWindow() {
+    cleanupTempUnlockedFiles();
+}
+
+void MainWindow::cleanupTempUnlockedFiles() {
+    for (auto it = m_tempUnlockedMap.constBegin(); it != m_tempUnlockedMap.constEnd(); ++it) {
+        if (QFile::exists(it.value())) {
+            QFile::remove(it.value());
+        }
+        const QDir parentDir = QFileInfo(it.value()).absoluteDir();
+        if (parentDir.dirName().startsWith("ps_")) {
+            parentDir.rmdir(".");
+        }
+    }
+    m_tempUnlockedMap.clear();
+    m_tempToOriginal.clear();
+    m_sessionPasswords.clear();
+    m_pendingPasswords.clear();
+}
+
+QString MainWindow::saveBackProtectedTemp(const QString& tempPath) {
+    if (tempPath.isEmpty()) return {};
+    const QFileInfo tfi(tempPath);
+    const QString tCanon = tfi.canonicalFilePath();
+    const QString tKey = (tCanon.isEmpty() ? tfi.absoluteFilePath() : tCanon).toLower();
+    if (!m_tempToOriginal.contains(tKey)) {
+        return tempPath; // Normal (non-protected) file — already saved in place
+    }
+
+    const QString origPath = m_tempToOriginal.value(tKey);
+    const QFileInfo ofi(origPath);
+    const QString oCanon = ofi.canonicalFilePath();
+    const QString oKey = (oCanon.isEmpty() ? ofi.absoluteFilePath() : oCanon).toLower();
+    const QString pw = m_sessionPasswords.value(oKey);
+    if (pw.isEmpty()) {
+        return tempPath;
+    }
+
+    EncryptionOptions opts;
+    opts.userPassword = pw;
+    opts.ownerPassword = pw;
+    opts.allowPrint = true;
+    opts.allowCopy = true;
+    opts.allowModify = true;
+
+    m_readerWidget->closeFileIfOpen(origPath);
+
+    const auto encRes = PdfSecurityEngine::encryptPdf(tempPath, origPath, opts, true);
+    if (encRes.isErr()) {
+        m_toast->showMessage(
+            QString("Could not save back to original protected PDF: %1").arg(encRes.error().message),
+            ToastBanner::Level::Error, 6500);
+        return {};
+    }
+    return origPath;
+}
+
+QString MainWindow::resolvePdfForTool(const QString& filePath) {
+    if (filePath.isEmpty()) return {};
+    const auto encRes = PdfSecurityEngine::isEncrypted(filePath);
+    if (encRes.isErr() || !encRes.value()) {
+        return filePath;
+    }
+
+    const QFileInfo fi(filePath);
+    const QString canon = fi.canonicalFilePath();
+    const QString key = (canon.isEmpty() ? fi.absoluteFilePath() : canon).toLower();
+
+    // Reuse an already-unlocked session temp file if still present
+    if (m_tempUnlockedMap.contains(key)) {
+        const QString existingTemp = m_tempUnlockedMap.value(key);
+        if (QFileInfo::exists(existingTemp)) {
+            return existingTemp;
+        }
+        m_tempUnlockedMap.remove(key);
+    }
+
+    QString password = m_sessionPasswords.value(key);
+    bool verified = false;
+    if (!password.isEmpty()) {
+        const auto vr = PdfSecurityEngine::verifyPassword(filePath, password);
+        verified = vr.isOk() && vr.value();
+    }
+
+    QString errHint;
+    while (!verified) {
+        bool ok = false;
+        password = promptForPdfPassword(
+            this,
+            fi.fileName(),
+            m_settings->theme(),
+            errHint,
+            &ok,
+            QString("This PDF is password-protected. Enter the password to use it in PDF Tools:\n%1")
+                .arg(fi.fileName()));
+        if (!ok) {
+            return {};
+        }
+        if (password.isEmpty()) {
+            errHint = QStringLiteral("Password cannot be empty.");
+            continue;
+        }
+        const auto vr = PdfSecurityEngine::verifyPassword(filePath, password);
+        if (vr.isOk() && vr.value()) {
+            verified = true;
+            m_sessionPasswords.insert(key, password);
+        } else {
+            errHint = QStringLiteral("Incorrect password. Please try again.");
+        }
+    }
+
+    const QString sessionSubdir = QDir(QDir::tempPath()).filePath(
+        QString("ps_%1").arg(QUuid::createUuid().toString(QUuid::Id128).left(12)));
+    QDir().mkpath(sessionSubdir);
+    // Keep the exact original filename so tool headers & Save As defaults stay clean
+    const QString tempPath = QDir(sessionSubdir).filePath(fi.fileName());
+    const auto unlockRes = PdfSecurityEngine::unlockPdf(filePath, tempPath, password, false);
+    if (unlockRes.isErr()) {
+        QDir(sessionSubdir).rmdir(".");
+        m_toast->showMessage(
+            QString("Could not unlock PDF for editing: %1").arg(unlockRes.error().message),
+            ToastBanner::Level::Error, 6000);
+        return {};
+    }
+
+    const QFileInfo tfi(tempPath);
+    const QString tCanon = tfi.canonicalFilePath();
+    const QString tKey = (tCanon.isEmpty() ? tfi.absoluteFilePath() : tCanon).toLower();
+    m_tempUnlockedMap.insert(key, tempPath);
+    m_tempToOriginal.insert(tKey, fi.absoluteFilePath());
+    m_toast->showMessage(
+        QString("Unlocked \"%1\" temporarily for editing — original file remains password-protected.")
+            .arg(fi.fileName()),
+        ToastBanner::Level::Info, 5500);
+    return tempPath;
+}
 
 MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     : QMainWindow(parent), m_settings(settings) {
@@ -107,6 +248,12 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     m_toolsWidget->setCloseOpenFileFn([this](const QString& path) {
         return m_readerWidget->closeFileIfOpen(path);
     });
+    m_toolsWidget->setPdfResolverFn([this](const QString& path) {
+        return resolvePdfForTool(path);
+    });
+    m_toolsWidget->setSaveBackFn([this](const QString& tempPath) {
+        return saveBackProtectedTemp(tempPath);
+    });
     connect(m_toolsWidget, &ToolsHubWidget::openGeneratedPdfRequested, this, &MainWindow::openPdfFile);
     connect(m_toolsWidget, &ToolsHubWidget::notifyRequested, this, [this](const QString& msg, int lvl) {
         m_toast->showMessage(msg, static_cast<ToastBanner::Level>(lvl), lvl == 3 ? 6500 : 4000);
@@ -122,6 +269,7 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
         m_homeWidget->applyTheme(theme);
         m_readerWidget->applyTheme(theme);
         m_toolsWidget->applyTheme(theme);
+        m_toast->applyTheme(theme);
         m_floatingSidebarBtn->setIcon(Icons::get(IconId::PanelLeft, p.textPrimary, 16));
     };
     applyAllThemes(m_settings->theme());
@@ -139,7 +287,12 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
         return (c.isEmpty() ? fi.absoluteFilePath() : c).toLower();
     };
     connect(m_docManager, &DocumentManager::documentOpened, this, [this, normalizedKey](DocumentInfo info) {
-        m_openingPaths.remove(normalizedKey(info.filePath));
+        const QString openKey = normalizedKey(info.filePath);
+        m_openingPaths.remove(openKey);
+        m_openingPaths.remove(openKey + "|pwretry");
+        if (m_pendingPasswords.contains(openKey)) {
+            m_sessionPasswords.insert(openKey, m_pendingPasswords.take(openKey));
+        }
         if (m_readerWidget->focusIfAlreadyOpen(info.filePath)) {
             m_docManager->closeDocument(info.docId);
             navigateTo(NavPage::Reader);
@@ -157,21 +310,35 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     connect(m_docManager, &DocumentManager::documentOpenFailed,
             this, [this, normalizedKey](QString filePath, QString code, QString message) {
                 const QString key = normalizedKey(filePath);
+                const bool wasRetry = m_openingPaths.contains(key + "|pwretry");
                 m_openingPaths.remove(key);
-                if (code == "PASSWORD_REQUIRED") {
+                m_openingPaths.remove(key + "|pwretry");
+                m_pendingPasswords.remove(key);
+
+                if (code == "PASSWORD_REQUIRED" || code == "INVALID_PASSWORD") {
+                    const QString errHint = (wasRetry || code == "INVALID_PASSWORD")
+                        ? QStringLiteral("Incorrect password. Please try again.")
+                        : QString();
                     bool ok = false;
-                    const QString pw = QInputDialog::getText(
+                    const QString pw = promptForPdfPassword(
                         this,
-                        "Password Protected PDF",
-                        QString("Enter password for:\n%1").arg(QFileInfo(filePath).fileName()),
-                        QLineEdit::Password,
-                        {},
+                        QFileInfo(filePath).fileName(),
+                        m_settings->theme(),
+                        errHint,
                         &ok);
                     if (ok && !pw.isEmpty()) {
                         m_openingPaths.insert(key);
+                        m_openingPaths.insert(key + "|pwretry");
+                        m_pendingPasswords.insert(key, pw);
                         m_docManager->openDocumentAsync(filePath, pw);
                         return;
                     }
+                    if (ok && pw.isEmpty()) {
+                        m_toast->showMessage("Password is required to open this PDF.",
+                                             ToastBanner::Level::Warning, 4500);
+                    }
+                    statusBar()->showMessage("Opening cancelled");
+                    return;
                 }
                 m_toast->showMessage(QString("Could not open PDF: %1").arg(message),
                                      ToastBanner::Level::Error, 6000);

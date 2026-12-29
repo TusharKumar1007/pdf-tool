@@ -10,6 +10,7 @@
 #include "ui/SidebarWidget.hpp"
 #include "ui/ToastBanner.hpp"
 
+#include <QHash>
 #include <QMainWindow>
 #include <QPushButton>
 #include <QSet>
@@ -21,7 +22,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(SettingsService* settings, QWidget* parent = nullptr);
-    ~MainWindow() override = default;
+    ~MainWindow() override;
 
     void openPdfFile(const QString& filePath);
 
@@ -36,6 +37,9 @@ private:
     void setSidebarVisible(bool visible);
     void toggleSidebar();
     void toggleFullScreen();
+    QString resolvePdfForTool(const QString& filePath);
+    QString saveBackProtectedTemp(const QString& tempPath);
+    void cleanupTempUnlockedFiles();
 
     SettingsService* m_settings = nullptr;
     DocumentManager* m_docManager = nullptr;
@@ -50,6 +54,10 @@ private:
     SettingsWidget* m_settingsWidget = nullptr;
     ToastBanner* m_toast = nullptr;
     QSet<QString> m_openingPaths;
+    QHash<QString, QString> m_sessionPasswords;   // normalized path -> verified password (RAM only)
+    QHash<QString, QString> m_pendingPasswords;   // normalized path -> password awaiting open result
+    QHash<QString, QString> m_tempUnlockedMap;    // normalized orig path -> temp decrypted PDF path
+    QHash<QString, QString> m_tempToOriginal;     // normalized temp path -> real original PDF path
     bool m_sidebarVisibleBeforeFullScreen = true;
 };
 

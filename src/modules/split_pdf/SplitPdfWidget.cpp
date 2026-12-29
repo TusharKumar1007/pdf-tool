@@ -199,6 +199,10 @@ void SplitPdfWidget::setFileOpenChecker(std::function<bool(const QString&)> fn) 
     m_isFileOpenFn = std::move(fn);
 }
 
+void SplitPdfWidget::setPdfResolverFn(std::function<QString(const QString&)> fn) {
+    m_resolvePdfFn = std::move(fn);
+}
+
 void SplitPdfWidget::applyTheme(AppTheme theme) {
     const ThemePalette p = ThemeService::paletteFor(theme);
     m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
@@ -231,7 +235,9 @@ void SplitPdfWidget::chooseSourcePdf() {
     loadSourcePdf(path);
 }
 
-void SplitPdfWidget::loadSourcePdf(const QString& path) {
+void SplitPdfWidget::loadSourcePdf(const QString& rawPath) {
+    if (rawPath.isEmpty()) return;
+    const QString path = m_resolvePdfFn ? m_resolvePdfFn(rawPath) : rawPath;
     if (path.isEmpty()) return;
 
     QpdfEngine qpdf;

@@ -1,6 +1,9 @@
 #include "engines/image/ImageToPdfWriter.hpp"
 #include "engines/image/PdfImageExporter.hpp"
+#include "engines/pdf/PdfMetadataAndStampEngine.hpp"
 #include "engines/pdf/PdfOptimizeEngine.hpp"
+#include "engines/pdf/PdfSecurityEngine.hpp"
+#include "engines/pdf/PdfiumEngine.hpp"
 
 #include <QColor>
 #include <QCoreApplication>
@@ -188,6 +191,110 @@ TEST(PdfOptimizeEngineTest, RotatesAndCropsSelectedPages) {
     const auto badRes = pdfstudio::PdfOptimizeEngine::cropPdf(inPdf, badCrop, {}, {500.0, 500.0, 500.0, 500.0});
     EXPECT_TRUE(badRes.isErr());
     EXPECT_EQ(badRes.error().code, "CROP_TOO_LARGE");
+}
+
+TEST(PdfMetadataAndStampTest, ReadsAndWritesMetadata) {
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    const QString inPdf = createImageBackedPdf(temp.path(), 2);
+    const QString outPdf = QDir(temp.path()).filePath("meta.pdf");
+
+    pdfstudio::PdfDocumentInfoData meta;
+    meta.title = "Quarterly Report";
+    meta.author = "PDF Studio Tester";
+    meta.subject = "Unit Testing";
+    meta.keywords = "pdf, qt, c++";
+    meta.creator = "PDF Studio";
+    meta.producer = "QPDF";
+
+    ASSERT_TRUE(pdfstudio::PdfMetadataAndStampEngine::writeMetadata(inPdf, outPdf, meta).isOk());
+
+    const auto readRes = pdfstudio::PdfMetadataAndStampEngine::readMetadata(outPdf);
+    ASSERT_TRUE(readRes.isOk()) << readRes.error().message.toStdString();
+    EXPECT_EQ(readRes.value().title, "Quarterly Report");
+    EXPECT_EQ(readRes.value().author, "PDF Studio Tester");
+    EXPECT_EQ(readRes.value().subject, "Unit Testing");
+    EXPECT_EQ(readRes.value().keywords, "pdf, qt, c++");
+    EXPECT_EQ(readRes.value().pageCount, 2);
+}
+
+TEST(PdfMetadataAndStampTest, StampsWatermarkAndPageNumbers) {
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    const QString inPdf = createImageBackedPdf(temp.path(), 2);
+    const QString wmPdf = QDir(temp.path()).filePath("wm.pdf");
+    const QString numPdf = QDir(temp.path()).filePath("num.pdf");
+
+    pdfstudio::WatermarkOptions wm;
+    wm.text = "DRAFT";
+    wm.angleDeg = 45.0;
+    wm.opacity = 0.30;
+    ASSERT_TRUE(pdfstudio::PdfMetadataAndStampEngine::addWatermark(inPdf, wmPdf, wm).isOk());
+
+    pdfstudio::PdfiumEngine pdfium;
+    auto openWm = pdfium.openDocument(wmPdf);
+    ASSERT_TRUE(openWm.isOk());
+    auto wmText = pdfium.extractPageText(openWm.value().docId, 0);
+    ASSERT_TRUE(wmText.isOk());
+    EXPECT_TRUE(wmText.value().contains("DRAFT"));
+    pdfium.closeDocument(openWm.value().docId);
+
+    pdfstudio::PageNumberOptions num;
+    num.format = pdfstudio::PageNumberFormat::PageNOfTotal;
+    num.position = pdfstudio::PageNumberPosition::BottomCenter;
+    num.startNumber = 1;
+    ASSERT_TRUE(pdfstudio::PdfMetadataAndStampEngine::addPageNumbers(inPdf, numPdf, num).isOk());
+
+    auto openNum = pdfium.openDocument(numPdf);
+    ASSERT_TRUE(openNum.isOk());
+    auto numText0 = pdfium.extractPageText(openNum.value().docId, 0);
+    auto numText1 = pdfium.extractPageText(openNum.value().docId, 1);
+    ASSERT_TRUE(numText0.isOk());
+    ASSERT_TRUE(numText1.isOk());
+    EXPECT_TRUE(numText0.value().contains("Page 1 of 2"));
+    EXPECT_TRUE(numText1.value().contains("Page 2 of 2"));
+    pdfium.closeDocument(openNum.value().docId);
+}
+
+TEST(PdfSecurityEngineTest, EncryptsRejectsWrongPasswordAndUnlocks) {
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    const QString inPdf = createImageBackedPdf(temp.path(), 1);
+    const QString encPdf = QDir(temp.path()).filePath("secret.pdf");
+    const QString decPdf = QDir(temp.path()).filePath("unlocked.pdf");
+
+    auto beforeEnc = pdfstudio::PdfSecurityEngine::isEncrypted(inPdf);
+    ASSERT_TRUE(beforeEnc.isOk());
+    EXPECT_FALSE(beforeEnc.value());
+
+    pdfstudio::EncryptionOptions opts;
+    opts.userPassword = "open-me-123";
+    opts.allowPrint = true;
+    opts.allowCopy = false;
+    opts.allowModify = false;
+
+    ASSERT_TRUE(pdfstudio::PdfSecurityEngine::encryptPdf(inPdf, encPdf, opts).isOk());
+
+    auto isEnc = pdfstudio::PdfSecurityEngine::isEncrypted(encPdf);
+    ASSERT_TRUE(isEnc.isOk());
+    EXPECT_TRUE(isEnc.value());
+
+    auto wrongRes = pdfstudio::PdfSecurityEngine::unlockPdf(encPdf, decPdf, "wrong-password");
+    EXPECT_TRUE(wrongRes.isErr());
+    EXPECT_EQ(wrongRes.error().code, "INVALID_PASSWORD");
+
+    auto verifyWrong = pdfstudio::PdfSecurityEngine::verifyPassword(encPdf, "wrong-password");
+    ASSERT_TRUE(verifyWrong.isOk());
+    EXPECT_FALSE(verifyWrong.value());
+
+    auto verifyRight = pdfstudio::PdfSecurityEngine::verifyPassword(encPdf, "open-me-123");
+    ASSERT_TRUE(verifyRight.isOk());
+    EXPECT_TRUE(verifyRight.value());
+
+    ASSERT_TRUE(pdfstudio::PdfSecurityEngine::unlockPdf(encPdf, decPdf, "open-me-123").isOk());
+    auto afterDec = pdfstudio::PdfSecurityEngine::isEncrypted(decPdf);
+    ASSERT_TRUE(afterDec.isOk());
+    EXPECT_FALSE(afterDec.value());
 }
 
 } // namespace

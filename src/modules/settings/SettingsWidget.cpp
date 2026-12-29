@@ -123,7 +123,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
     auto* aboutTitle = new QLabel("About PDF Studio", aboutCard);
     aboutTitle->setObjectName("SectionTitle");
     auto* aboutBody = new QLabel(
-        "Version 2.0.0\n"
+        "Version 2.1.0\n"
         "Engine: C++20 · Qt 6.8.2 (LGPL v3) · PDFium (BSD/Apache-2.0) · QPDF (Apache-2.0)\n"
         "Offline-first: all document processing stays strictly on your device.",
         aboutCard);

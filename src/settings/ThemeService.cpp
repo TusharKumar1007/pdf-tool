@@ -104,10 +104,24 @@ public:
                                                   Qt::FramelessWindowHint |
                                                   Qt::NoDropShadowWindowHint);
                         container->setAttribute(Qt::WA_TranslucentBackground, true);
+                        container->setAutoFillBackground(false);
+                        container->setObjectName("ComboPopupHost");
+                        container->setContentsMargins(0, 4, 0, 0);
+                        container->setStyleSheet("QWidget#ComboPopupHost { background: transparent; border: none; }");
                     }
                 }
             }
         }
+    }
+
+    int styleHint(StyleHint hint,
+                  const QStyleOption* option = nullptr,
+                  const QWidget* widget = nullptr,
+                  QStyleHintReturn* returnData = nullptr) const override {
+        if (hint == QStyle::SH_ComboBox_Popup) {
+            return 0; // Always open cleanly below the dropdown (never shift over selected item)
+        }
+        return QProxyStyle::styleHint(hint, option, widget, returnData);
     }
 
     void drawPrimitive(PrimitiveElement element,
