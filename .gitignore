@@ -42,4 +42,6 @@ Thumbs.db
 assets/icons/pdf-studio-brand-kit/README.md
 
 # Local machine environment inventory (do not publish personal PATH/system details)
+# Local-only documentation & manifests (keep private / off GitHub)
+/HOW_TO_BUILD.md
 docs/INSTALLATION_MANIFEST.md
