@@ -98,7 +98,7 @@ pwsh -File scripts/package.ps1
 - Portable zip output: `out/PdfStudio-win64-portable.zip`
 - Inno Setup installer script: `installer/installer.iss` → compiles to **`out/pdf_studio_setup.exe`** (automatically invoked if `ISCC.exe` is installed, or open `installer/installer.iss` in Inno Setup Compiler and press **Compile**).
 
-> **OS Architecture Note:** The `v2.1.0` release builds with official **Qt 6.8.2 x64**, **PDFium win-x64**, and **QPDF msvc64**, targeting **64-bit Windows 10 (1809+) and Windows 11**. A 64-bit executable cannot run on 32-bit Windows; see `installer/installer_x86_legacy_template.iss` for a future separate 32-bit build template.
+> **OS Architecture Note:** The primary `main` branch builds **64-bit Windows 10 (1809+) / 11** binaries using **Qt 6.8.2 x64**, **PDFium win-x64**, and **QPDF msvc64**. An isolated **32-bit (x86)** build is maintained separately on branch **`studio_32_bit`** using **Qt 5.15.2 (`win32_msvc2019`)**, **PDFium win-x86**, and **QPDF msvc32**, producing **`out/pdf_studio_x86_setup.exe`** and **`out/PdfStudio-win32-portable.zip`**.
 
 ---
 
