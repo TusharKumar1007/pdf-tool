@@ -531,7 +531,11 @@ void PdfViewport::mousePressEvent(QMouseEvent* event) {
                             verticalScrollBar()->maximum() > 0;
     if (event->button() == Qt::LeftButton && scrollable) {
         m_panning = true;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         m_lastPanPos = event->globalPosition().toPoint();
+#else
+        m_lastPanPos = event->globalPos();
+#endif
         viewport()->setCursor(Qt::ClosedHandCursor);
         event->accept();
         return;
@@ -541,7 +545,11 @@ void PdfViewport::mousePressEvent(QMouseEvent* event) {
 
 void PdfViewport::mouseMoveEvent(QMouseEvent* event) {
     if (m_panning) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         const QPoint cur = event->globalPosition().toPoint();
+#else
+        const QPoint cur = event->globalPos();
+#endif
         const QPoint delta = cur - m_lastPanPos;
         m_lastPanPos = cur;
         horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());

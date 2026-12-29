@@ -267,7 +267,7 @@ PdfToImagesWidget::PdfToImagesWidget(DocumentManager* docManager,
     connect(m_chooseBtn, &QPushButton::clicked, this, &PdfToImagesWidget::chooseSourcePdf);
     connect(m_renderRadio, &QRadioButton::toggled, this, &PdfToImagesWidget::updateModeUi);
     connect(m_extractRadio, &QRadioButton::toggled, this, &PdfToImagesWidget::updateModeUi);
-    connect(m_formatCombo, &QComboBox::currentIndexChanged, this, &PdfToImagesWidget::updateModeUi);
+    connect(m_formatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &PdfToImagesWidget::updateModeUi);
     connect(m_qualitySlider, &QSlider::valueChanged, this, [this](int val) {
         m_qualityLabel->setText(QString("%1%").arg(val));
     });

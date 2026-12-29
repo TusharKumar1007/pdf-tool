@@ -192,7 +192,7 @@ RotateCropWidget::RotateCropWidget(DocumentManager* docManager,
         s->setSingleStep(1.0);
         s->setSuffix(" mm");
         s->setValue(0.0);
-        connect(s, &QDoubleSpinBox::valueChanged, this, &RotateCropWidget::updateCropPreview);
+        connect(s, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &RotateCropWidget::updateCropPreview);
         return s;
     };
     m_topSpin = makeMarginSpin();

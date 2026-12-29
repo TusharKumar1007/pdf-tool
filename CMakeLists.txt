@@ -24,14 +24,23 @@ endif()
 
 # Project-local dependencies defaults
 set(PDFAPP_DEPS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps" CACHE PATH "Project-local dependencies directory")
+option(PDFSTUDIO_USE_QT5 "Build against Qt 5.15 (used for 32-bit x86 builds)" OFF)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Svg PrintSupport Concurrent Network)
+if(PDFSTUDIO_USE_QT5)
+    find_package(Qt5 5.15 REQUIRED COMPONENTS Core Gui Widgets Svg PrintSupport Concurrent Network)
+    set(QT_TARGET_PREFIX Qt5)
+    set(_qt_cmake_dir "${Qt5_DIR}")
+else()
+    find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Widgets Svg PrintSupport Concurrent Network)
+    set(QT_TARGET_PREFIX Qt6)
+    set(_qt_cmake_dir "${Qt6_DIR}")
+endif()
 find_package(PDFium REQUIRED)
 find_package(QPDF REQUIRED)
 
 # spdlog (project-local header-only mode for zero extra DLL)
 add_library(spdlog_header INTERFACE)
-target_include_directories(spdlog_header INTERFACE "${PDFAPP_DEPS_DIR}/spdlog/include")
+target_include_directories(spdlog_header INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/deps/spdlog/include")
 
 # Core library (no UI widgets — testable independently)
 add_library(pdfstudio_core STATIC
@@ -83,10 +92,10 @@ target_include_directories(pdfstudio_core PUBLIC
 )
 
 target_link_libraries(pdfstudio_core PUBLIC
-    Qt6::Core
-    Qt6::Gui
-    Qt6::Concurrent
-    Qt6::Network
+    ${QT_TARGET_PREFIX}::Core
+    ${QT_TARGET_PREFIX}::Gui
+    ${QT_TARGET_PREFIX}::Concurrent
+    ${QT_TARGET_PREFIX}::Network
     PDFium::PDFium
     QPDF::QPDF
     spdlog_header
@@ -158,9 +167,9 @@ endif()
 
 target_link_libraries(PdfStudio PRIVATE
     pdfstudio_core
-    Qt6::Widgets
-    Qt6::Svg
-    Qt6::PrintSupport
+    ${QT_TARGET_PREFIX}::Widgets
+    ${QT_TARGET_PREFIX}::Svg
+    ${QT_TARGET_PREFIX}::PrintSupport
 )
 
 # Copy runtime DLLs (PDFium, QPDF) next to the executable after build
@@ -174,14 +183,14 @@ if(WIN32)
             "$<TARGET_FILE_DIR:PdfStudio>"
         COMMENT "Copying PDFium and QPDF runtime DLLs"
     )
-    if(Qt6_DIR)
-        get_filename_component(_qt_bin_dir "${Qt6_DIR}/../../../bin" ABSOLUTE)
+    if(_qt_cmake_dir)
+        get_filename_component(_qt_bin_dir "${_qt_cmake_dir}/../../../bin" ABSOLUTE)
         set(_windeployqt "${_qt_bin_dir}/windeployqt.exe")
         if(EXISTS "${_windeployqt}")
             add_custom_command(TARGET PdfStudio POST_BUILD
                 COMMAND "${_windeployqt}" --no-translations --no-opengl-sw --no-system-d3d-compiler
                     "$<TARGET_FILE:PdfStudio>"
-                COMMENT "Deploying Qt 6 runtime DLLs via windeployqt"
+                COMMENT "Deploying Qt runtime DLLs via windeployqt"
             )
         endif()
     endif()

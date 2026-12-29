@@ -28,6 +28,21 @@
         "CMAKE_POLICY_DEFAULT_CMP0141": "NEW",
         "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
       }
+    },
+    {
+      "name": "windows-x86-release",
+      "displayName": "Windows MSVC x86 Release (Qt 5.15.2 / 32-bit)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/x86-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/deps/x86/qt/5.15.2/msvc2019",
+        "PDFAPP_DEPS_DIR": "${sourceDir}/deps/x86",
+        "PDFSTUDIO_USE_QT5": "ON",
+        "PDFSTUDIO_BUILD_TESTS": "OFF",
+        "CMAKE_POLICY_DEFAULT_CMP0141": "NEW",
+        "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
+      }
     }
   ],
   "buildPresets": [
@@ -38,6 +53,10 @@
     {
       "name": "debug",
       "configurePreset": "windows-msvc-debug"
+    },
+    {
+      "name": "x86-release",
+      "configurePreset": "windows-x86-release"
     }
   ]
 }

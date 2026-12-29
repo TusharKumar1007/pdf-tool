@@ -364,8 +364,8 @@ StampPdfWidget::StampPdfWidget(DocumentManager* docManager,
     connect(m_pageNumRadio, &QRadioButton::toggled, this, &StampPdfWidget::updateModeUi);
 
     connect(m_wmTextEdit, &QLineEdit::textChanged, this, &StampPdfWidget::updatePreview);
-    connect(m_wmSizeSpin, &QDoubleSpinBox::valueChanged, this, &StampPdfWidget::updatePreview);
-    connect(m_wmAngleSpin, &QDoubleSpinBox::valueChanged, this, &StampPdfWidget::updatePreview);
+    connect(m_wmSizeSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_wmAngleSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
     connect(m_wmOpacitySlider, &QSlider::valueChanged, this, [this](int val) {
         m_opacityLabel->setText(QString("%1%").arg(val));
         updatePreview();
@@ -379,11 +379,11 @@ StampPdfWidget::StampPdfWidget(DocumentManager* docManager,
         }
     });
 
-    connect(m_numFormatCombo, &QComboBox::currentIndexChanged, this, &StampPdfWidget::updatePreview);
-    connect(m_numPosCombo, &QComboBox::currentIndexChanged, this, &StampPdfWidget::updatePreview);
-    connect(m_numSizeSpin, &QDoubleSpinBox::valueChanged, this, &StampPdfWidget::updatePreview);
-    connect(m_numMarginSpin, &QDoubleSpinBox::valueChanged, this, &StampPdfWidget::updatePreview);
-    connect(m_numStartSpin, &QSpinBox::valueChanged, this, &StampPdfWidget::updatePreview);
+    connect(m_numFormatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_numPosCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_numSizeSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_numMarginSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_numStartSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
     connect(m_numColorBtn, &QPushButton::clicked, this, [this] {
         const QColor c = QColorDialog::getColor(m_numberColor, this, "Choose Page Number Color");
         if (c.isValid()) {

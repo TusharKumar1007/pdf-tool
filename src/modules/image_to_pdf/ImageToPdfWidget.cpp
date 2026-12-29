@@ -354,7 +354,7 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
     connect(m_qualitySlider, &QSlider::valueChanged, this, [this](int val) {
         m_qualityLabel->setText(QString("%1%").arg(val));
     });
-    connect(m_pageSizeCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
+    connect(m_pageSizeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         const bool isOrig = (static_cast<PageSizePreset>(idx) == PageSizePreset::Original);
         m_orientCombo->setEnabled(!isOrig);
         m_marginSpin->setEnabled(!isOrig);

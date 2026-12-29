@@ -212,7 +212,7 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     connect(m_thumbToggleBtn, &QPushButton::toggled, m_thumbs, &QWidget::setVisible);
     connect(m_prevBtn, &QPushButton::clicked, this, &DocumentTabWidget::prevPage);
     connect(m_nextBtn, &QPushButton::clicked, this, &DocumentTabWidget::nextPage);
-    connect(m_pageSpin, &QSpinBox::valueChanged, this, [this](int val) {
+    connect(m_pageSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int val) {
         m_viewport->goToPage(val - 1);
     });
     connect(m_viewport, &PdfViewport::currentPageChanged, this, [this](int page) {
@@ -235,10 +235,10 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
         m_zoomLabel->setText(QString("%1%").arg(qRound(z * 100.0)));
     });
 
-    connect(m_layoutCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
+    connect(m_layoutCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_viewport->setViewLayout(static_cast<ViewLayout>(idx));
     });
-    connect(m_modeCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
+    connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_viewport->setReadingMode(static_cast<ReadingMode>(idx));
     });
 

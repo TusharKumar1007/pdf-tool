@@ -37,7 +37,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
     m_themeCombo = new QComboBox(card);
     m_themeCombo->addItems({"Light Mode", "Dark Mode", "Eye Comfort Mode"});
     m_themeCombo->setCurrentIndex(static_cast<int>(m_settings->theme()));
-    connect(m_themeCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
+    connect(m_themeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings->setTheme(static_cast<AppTheme>(idx));
     });
     form->addRow("Application Theme:", m_themeCombo);
@@ -45,7 +45,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
     m_readingModeCombo = new QComboBox(card);
     m_readingModeCombo->addItems({"Light (Original)", "Dark (Non-destructive)", "Eye Comfort (Warm Paper)"});
     m_readingModeCombo->setCurrentIndex(static_cast<int>(m_settings->defaultReadingMode()));
-    connect(m_readingModeCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
+    connect(m_readingModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings->setDefaultReadingMode(static_cast<ReadingMode>(idx));
     });
     form->addRow("Default Reading Mode:", m_readingModeCombo);
@@ -64,7 +64,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
         }
     }
     m_defaultZoomCombo->setCurrentIndex(zoomIdx);
-    connect(m_defaultZoomCombo, &QComboBox::currentIndexChanged, this, [this](int idx) {
+    connect(m_defaultZoomCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         m_settings->setDefaultZoom(m_defaultZoomCombo->itemData(idx).toDouble());
         m_settings->sync();
     });
@@ -107,7 +107,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
     m_cacheMBSpin->setSingleStep(64);
     m_cacheMBSpin->setSuffix(" MB");
     m_cacheMBSpin->setValue(m_settings->maxCacheMB());
-    connect(m_cacheMBSpin, &QSpinBox::valueChanged, this, [this](int mb) {
+    connect(m_cacheMBSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int mb) {
         m_settings->setMaxCacheMB(mb);
         m_settings->sync();
         emit cacheLimitChanged(mb);

@@ -274,14 +274,22 @@ protected:
                 auto* me = static_cast<QMouseEvent*>(event);
                 if (me->button() == Qt::LeftButton && canPan()) {
                     m_panning = true;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
                     m_lastPanPos = me->globalPosition().toPoint();
+#else
+                    m_lastPanPos = me->globalPos();
+#endif
                     m_scroll->viewport()->setCursor(Qt::ClosedHandCursor);
                     return true;
                 }
             } else if (event->type() == QEvent::MouseMove) {
                 auto* me = static_cast<QMouseEvent*>(event);
                 if (m_panning) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
                     const QPoint cur = me->globalPosition().toPoint();
+#else
+                    const QPoint cur = me->globalPos();
+#endif
                     const QPoint delta = cur - m_lastPanPos;
                     m_lastPanPos = cur;
                     m_scroll->horizontalScrollBar()->setValue(
@@ -522,8 +530,13 @@ protected:
         if (event->mimeData()->hasFormat(kMimePages)) {
             event->setDropAction(Qt::MoveAction);
             event->accept();
-            m_dropInsertIndex = computeInsertIndex(event->position().toPoint());
-            updateAutoScroll(event->position().toPoint());
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const QPoint dragPt = event->position().toPoint();
+#else
+            const QPoint dragPt = event->pos();
+#endif
+            m_dropInsertIndex = computeInsertIndex(dragPt);
+            updateAutoScroll(dragPt);
             viewport()->update();
         } else {
             event->ignore();
@@ -534,8 +547,13 @@ protected:
         if (event->mimeData()->hasFormat(kMimePages)) {
             event->setDropAction(Qt::MoveAction);
             event->accept();
-            m_dropInsertIndex = computeInsertIndex(event->position().toPoint());
-            updateAutoScroll(event->position().toPoint());
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const QPoint dragPt = event->position().toPoint();
+#else
+            const QPoint dragPt = event->pos();
+#endif
+            m_dropInsertIndex = computeInsertIndex(dragPt);
+            updateAutoScroll(dragPt);
             viewport()->update();
         } else {
             event->ignore();
@@ -561,7 +579,11 @@ protected:
         stream >> selRows;
         std::sort(selRows.begin(), selRows.end());
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         int insertRow = computeInsertIndex(event->position().toPoint());
+#else
+        int insertRow = computeInsertIndex(event->pos());
+#endif
         m_dropInsertIndex = -1;
 
         if (selRows.isEmpty()) {
