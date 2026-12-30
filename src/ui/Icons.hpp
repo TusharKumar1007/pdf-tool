@@ -38,7 +38,9 @@ enum class IconId {
     ArrowDown,
     Palette,
     Undo,
-    Redo
+    Redo,
+    Printer,
+    Bookmark
 };
 
 /**

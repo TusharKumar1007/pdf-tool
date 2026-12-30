@@ -33,6 +33,8 @@ signals:
     void sidebarToggleRequested();
     void openInToolRequested(int toolId, const QString& filePath);
     void tabCountChanged(int count);
+    void currentDocumentChanged(const QString& filePath);
+    void notifyRequested(const QString& message, int level);
 
 private:
     DocumentManager* m_docManager = nullptr;

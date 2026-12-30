@@ -1,12 +1,22 @@
 #include "modules/reader/DocumentTabWidget.hpp"
+#include "modules/reader/PrintDialog.hpp"
 #include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QUuid>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QProgressDialog>
 #include <QScrollArea>
 #include <QSplitter>
 #include <QVBoxLayout>
@@ -139,6 +149,12 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     m_findBtn->setToolTip("Search text (Ctrl+F)");
     m_findBtn->setCursor(Qt::PointingHandCursor);
 
+    m_printBtn = new QPushButton(toolbar);
+    m_printBtn->setObjectName("IconButton");
+    m_printBtn->setIconSize(QSize(16, 16));
+    m_printBtn->setToolTip("Print PDF (Ctrl+P)");
+    m_printBtn->setCursor(Qt::PointingHandCursor);
+
     m_toolsBtn = new QPushButton("  Tools", toolbar);
     m_toolsBtn->setObjectName("ToolbarChip");
     m_toolsBtn->setIconSize(QSize(15, 15));
@@ -172,6 +188,7 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     tb->addWidget(m_modeCombo);
     tb->addStretch(1);
     tb->addWidget(m_findBtn);
+    tb->addWidget(m_printBtn);
     tb->addWidget(m_toolsBtn);
     tb->addWidget(m_infoBtn);
 
@@ -188,28 +205,82 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     root->addWidget(m_searchBar);
 
     auto* splitter = new QSplitter(Qt::Horizontal, this);
-    splitter->setHandleWidth(1);
+    splitter->setObjectName("ReaderSplitter");
+    splitter->setHandleWidth(4);
     splitter->setChildrenCollapsible(true);
-    m_thumbs = new ThumbnailPanel(docManager, splitter);
+
+    // Left panel host: resizable segmented switcher between Thumbnails and Outline (TOC)
+    m_leftPanelHost = new QWidget(splitter);
+    m_leftPanelHost->setObjectName("LeftPanelHost");
+    m_leftPanelHost->setMinimumWidth(195);
+    m_leftPanelHost->setMaximumWidth(480);
+    auto* lpLayout = new QVBoxLayout(m_leftPanelHost);
+    lpLayout->setContentsMargins(0, 0, 0, 0);
+    lpLayout->setSpacing(0);
+
+    auto* tabStrip = new QWidget(m_leftPanelHost);
+    tabStrip->setObjectName("LeftPanelSwitchBar");
+    auto* tsLayout = new QHBoxLayout(tabStrip);
+    tsLayout->setContentsMargins(8, 8, 8, 8);
+    tsLayout->setSpacing(4);
+
+    m_leftThumbsBtn = new QPushButton("Pages", tabStrip);
+    m_leftThumbsBtn->setObjectName("LeftPanelTab");
+    m_leftThumbsBtn->setCheckable(true);
+    m_leftThumbsBtn->setChecked(true);
+    m_leftThumbsBtn->setCursor(Qt::PointingHandCursor);
+    m_leftThumbsBtn->setFixedHeight(30);
+
+    m_leftOutlineBtn = new QPushButton("Outline", tabStrip);
+    m_leftOutlineBtn->setObjectName("LeftPanelTab");
+    m_leftOutlineBtn->setCheckable(true);
+    m_leftOutlineBtn->setCursor(Qt::PointingHandCursor);
+    m_leftOutlineBtn->setFixedHeight(30);
+
+    tsLayout->addWidget(m_leftThumbsBtn, 1);
+    tsLayout->addWidget(m_leftOutlineBtn, 1);
+    lpLayout->addWidget(tabStrip);
+
+    m_leftPanelStack = new QStackedWidget(m_leftPanelHost);
+    m_thumbs = new ThumbnailPanel(docManager, m_leftPanelStack);
+    m_thumbs->setMinimumWidth(200);
+    m_outline = new OutlinePanel(m_leftPanelStack);
+    m_leftPanelStack->addWidget(m_thumbs);
+    m_leftPanelStack->addWidget(m_outline);
+    lpLayout->addWidget(m_leftPanelStack, 1);
+
     m_viewport = new PdfViewport(docManager, splitter);
-    splitter->addWidget(m_thumbs);
+    splitter->addWidget(m_leftPanelHost);
     splitter->addWidget(m_viewport);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
+    splitter->setSizes({260, 900});
     root->addWidget(splitter, 1);
 
-    // Initialize viewport & thumbnails
+    // Initialize viewport, thumbnails, and async outline
     m_viewport->setReadingMode(settings->defaultReadingMode());
     m_viewport->setZoom(settings->defaultZoom());
     m_zoomLabel->setText(QString("%1%").arg(qRound(settings->defaultZoom() * 100.0)));
     m_viewport->setDocument(info);
     m_thumbs->setDocument(info);
+    m_docManager->getTableOfContentsAsync(info.docId);
 
     applyTheme(settings->theme());
 
     // Connections
     connect(m_sidebarToggleBtn, &QPushButton::clicked, this, &DocumentTabWidget::sidebarToggleRequested);
-    connect(m_thumbToggleBtn, &QPushButton::toggled, m_thumbs, &QWidget::setVisible);
+    connect(m_thumbToggleBtn, &QPushButton::toggled, m_leftPanelHost, &QWidget::setVisible);
+    connect(m_leftThumbsBtn, &QPushButton::clicked, this, [this] {
+        m_leftThumbsBtn->setChecked(true);
+        m_leftOutlineBtn->setChecked(false);
+        m_leftPanelStack->setCurrentIndex(0);
+    });
+    connect(m_leftOutlineBtn, &QPushButton::clicked, this, [this] {
+        m_leftThumbsBtn->setChecked(false);
+        m_leftOutlineBtn->setChecked(true);
+        m_leftPanelStack->setCurrentIndex(1);
+    });
+    connect(m_outline, &OutlinePanel::pageSelected, m_viewport, &PdfViewport::goToPage);
     connect(m_prevBtn, &QPushButton::clicked, this, &DocumentTabWidget::prevPage);
     connect(m_nextBtn, &QPushButton::clicked, this, &DocumentTabWidget::nextPage);
     connect(m_pageSpin, &QSpinBox::valueChanged, this, [this](int val) {
@@ -243,6 +314,7 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     });
 
     connect(m_findBtn, &QPushButton::clicked, this, &DocumentTabWidget::activateSearch);
+    connect(m_printBtn, &QPushButton::clicked, this, &DocumentTabWidget::printDocument);
     connect(m_toolsBtn, &QPushButton::clicked, this, [this] {
         const ThemePalette p = ThemeService::paletteFor(m_theme);
         QMenu menu(this);
@@ -321,8 +393,46 @@ void DocumentTabWidget::applyTheme(AppTheme theme) {
     m_fitWidthBtn->setIcon(Icons::get(IconId::FitWidth, p.textPrimary, 16));
     m_fitPageBtn->setIcon(Icons::get(IconId::FitPage, p.textPrimary, 16));
     m_findBtn->setIcon(Icons::get(IconId::Search, p.textPrimary, 15));
+    m_printBtn->setIcon(Icons::get(IconId::Printer, p.textPrimary, 16));
     m_toolsBtn->setIcon(Icons::get(IconId::Wrench, p.textPrimary, 15));
     m_infoBtn->setIcon(Icons::get(IconId::Info, p.textSecondary, 17));
+    m_leftThumbsBtn->setIcon(Icons::getDual(IconId::LayoutGrid, p.textSecondary, p.accent, 14));
+    m_leftOutlineBtn->setIcon(Icons::getDual(IconId::Bookmark, p.textSecondary, p.accent, 14));
+
+    QString accentSoft = "#E8F0FE";
+    if (theme == AppTheme::Dark) {
+        accentSoft = "#1F2F4C";
+    } else if (theme == AppTheme::EyeComfort) {
+        accentSoft = "#E4D4BE";
+    }
+    m_leftPanelHost->setStyleSheet(QString(
+        "QWidget#LeftPanelHost { background: %1; }"
+        "QWidget#LeftPanelSwitchBar { background: %1; border-bottom: 1px solid %2; }"
+        "QPushButton#LeftPanelTab {"
+        "  background: transparent;"
+        "  color: %3;"
+        "  border: none;"
+        "  border-radius: 7px;"
+        "  font-size: 12px;"
+        "  font-weight: 500;"
+        "  padding: 0 8px;"
+        "}"
+        "QPushButton#LeftPanelTab:hover { background: %4; color: %5; }"
+        "QPushButton#LeftPanelTab:checked { background: %4; color: %5; font-weight: 600; }"
+    ).arg(p.surfaceBg.name(),
+          p.border.name(),
+          p.textSecondary.name(),
+          accentSoft,
+          p.accent.name()));
+
+    if (auto* splitter = findChild<QSplitter*>("ReaderSplitter")) {
+        splitter->setStyleSheet(QString(
+            "QSplitter#ReaderSplitter::handle:horizontal { background: %1; }"
+            "QSplitter#ReaderSplitter::handle:horizontal:hover { background: %2; }"
+        ).arg(p.border.name(), p.accent.name()));
+    }
+
+    m_outline->applyTheme(theme);
     m_searchBar->applyTheme(theme);
 }
 
@@ -371,6 +481,249 @@ void DocumentTabWidget::showDocumentInfoDialog() {
         .arg(m.creator.isEmpty() ? "—" : m.creator)
         .arg(m.producer.isEmpty() ? "—" : m.producer);
     QMessageBox::information(this, "Document Information", text);
+}
+
+void DocumentTabWidget::printDocument() {
+    if (m_info.pageCount <= 0) {
+        emit notifyRequested("This PDF has no pages to print.", 2);
+        return;
+    }
+
+    const QFileInfo fi(m_info.filePath);
+    const int curPageOneBased = std::clamp(m_viewport->currentPage(), 0, m_info.pageCount - 1) + 1;
+
+    PrintDialog dlg(fi.fileName(), m_info.pageCount, curPageOneBased, m_theme, this);
+    if (dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const PrintJobSettings job = dlg.resultSettings();
+    QPrinter printer(QPrinter::HighResolution);
+    printer.setDocName(fi.completeBaseName());
+
+    QVector<int> pagesToPrint = job.pageIndices;
+    QString finalPdfOutput;
+    QString spoolTempPath;
+    bool isPdfVirtualPrinter = false;
+
+    if (job.useSystemDialog) {
+        QPrintDialog sysDlg(&printer, this);
+        sysDlg.setWindowTitle(QString("Print — %1").arg(fi.fileName()));
+        sysDlg.setOptions(QAbstractPrintDialog::PrintToFile |
+                          QAbstractPrintDialog::PrintPageRange |
+                          QAbstractPrintDialog::PrintCurrentPage |
+                          QAbstractPrintDialog::PrintCollateCopies);
+        sysDlg.setMinMax(1, m_info.pageCount);
+        if (sysDlg.exec() != QDialog::Accepted) {
+            return;
+        }
+        pagesToPrint.clear();
+        if (printer.printRange() == QPrinter::CurrentPage) {
+            pagesToPrint.append(curPageOneBased - 1);
+        } else if (printer.printRange() == QPrinter::PageRange) {
+            const int from = std::max(1, printer.fromPage());
+            const int to = std::min(m_info.pageCount, printer.toPage() > 0 ? printer.toPage() : m_info.pageCount);
+            for (int p = from; p <= to; ++p) pagesToPrint.append(p - 1);
+        } else {
+            for (int p = 0; p < m_info.pageCount; ++p) pagesToPrint.append(p);
+        }
+        finalPdfOutput = printer.outputFileName();
+        isPdfVirtualPrinter = printer.printerName().contains("Print to PDF", Qt::CaseInsensitive) ||
+                              !finalPdfOutput.isEmpty();
+    } else {
+        if (!job.printerName.isEmpty()) {
+            printer.setPrinterName(job.printerName);
+        }
+        printer.setPageOrientation(job.orientation);
+        isPdfVirtualPrinter = job.printerName.contains("Print to PDF", Qt::CaseInsensitive);
+
+        if (isPdfVirtualPrinter) {
+            const QString defaultOut = QDir(fi.absolutePath()).filePath(fi.completeBaseName() + "_printed.pdf");
+            const QString chosen = QFileDialog::getSaveFileName(
+                this, "Save Printed PDF", defaultOut, "PDF Files (*.pdf)");
+            if (chosen.isEmpty()) {
+                return;
+            }
+            finalPdfOutput = chosen;
+
+            // Print to a temp file first so cancelling never leaves a half-printed
+            // or 0-byte file at the user's chosen destination.
+            spoolTempPath = QDir(QDir::tempPath()).filePath(
+                QString("ps_print_%1.pdf").arg(QUuid::createUuid().toString(QUuid::Id128).left(12)));
+            printer.setOutputFileName(spoolTempPath);
+            printer.setFullPage(true);
+            printer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout::Millimeter);
+
+            // Virtual PDF drivers ignore dmCopies, so repeat the collated sequence explicitly.
+            const int copies = std::max(1, job.copies);
+            if (copies > 1) {
+                QVector<int> expanded;
+                expanded.reserve(pagesToPrint.size() * copies);
+                for (int c = 0; c < copies; ++c) {
+                    expanded.append(pagesToPrint);
+                }
+                pagesToPrint = std::move(expanded);
+            }
+        } else {
+            printer.setCopyCount(std::max(1, job.copies));
+        }
+    }
+
+    if (pagesToPrint.isEmpty()) {
+        emit notifyRequested("No valid pages selected to print.", 2);
+        return;
+    }
+
+    // Match the first page's exact dimensions when exporting via virtual PDF printer
+    // so there is no unwanted white border around the printed PDF page.
+    // Set pageSize BEFORE setPageOrientation so Qt does not reset the orientation!
+    if (isPdfVirtualPrinter && !m_info.pageSizesPts.isEmpty()) {
+        const int refIdx = std::clamp(pagesToPrint.first(), 0, static_cast<int>(m_info.pageSizesPts.size()) - 1);
+        const QSizeF rawPts = m_info.pageSizesPts[refIdx];
+        if (rawPts.width() > 10.0 && rawPts.height() > 10.0) {
+            const qreal shortSide = std::min(rawPts.width(), rawPts.height());
+            const qreal longSide = std::max(rawPts.width(), rawPts.height());
+            const QSizeF basePts(shortSide, longSide); // Qt expects portrait base size for setPageOrientation
+            printer.setPageSize(QPageSize(basePts, QPageSize::Point, QString(), QPageSize::ExactMatch));
+            printer.setPageOrientation(job.orientation);
+            printer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout::Point);
+        }
+    }
+
+    QRect paintRect = isPdfVirtualPrinter
+        ? printer.pageLayout().fullRectPixels(printer.resolution())
+        : printer.pageLayout().paintRectPixels(printer.resolution());
+    if (paintRect.isEmpty()) {
+        emit notifyRequested("Selected printer returned an empty printable area.", 3);
+        return;
+    }
+
+    // Double-check orientation on virtual PDF printers where the driver can ignore ExactMatch rotation
+    if (isPdfVirtualPrinter) {
+        const bool wantLandscape = (job.orientation == QPageLayout::Landscape);
+        const bool isLandscape = (paintRect.width() > paintRect.height());
+        if (wantLandscape != isLandscape) {
+            printer.setPageSize(QPageSize(QPageSize::A4));
+            printer.setPageOrientation(job.orientation);
+            printer.setPageMargins(QMarginsF(0, 0, 0, 0), QPageLayout::Point);
+            paintRect = printer.pageLayout().fullRectPixels(printer.resolution());
+        }
+    }
+
+    // Balanced crisp print scale (~144–216 DPI) — roughly 2x faster & half the RAM of 300 DPI.
+    const double printScale = std::clamp(static_cast<double>(printer.resolution()) / 72.0, 2.0, 3.0);
+
+    QProgressDialog progress("Preparing pages to print…", "Cancel", 0,
+                             static_cast<int>(pagesToPrint.size()), this);
+    progress.setWindowTitle("Printing PDF");
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(150);
+    progress.setValue(0);
+
+    QPainter painter;
+    if (!painter.begin(&printer)) {
+        if (!spoolTempPath.isEmpty()) {
+            QFile::remove(spoolTempPath);
+        }
+        emit notifyRequested("Could not start print job on the selected printer.", 3);
+        return;
+    }
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    auto cleanupSpoolTemp = [&spoolTempPath] {
+        if (!spoolTempPath.isEmpty()) {
+            QFile::remove(spoolTempPath);
+        }
+    };
+
+    bool cancelled = false;
+    for (int i = 0; i < pagesToPrint.size(); ++i) {
+        if (progress.wasCanceled()) {
+            cancelled = true;
+            break;
+        }
+        const int pageIdx = pagesToPrint[i];
+        progress.setLabelText(QString("Printing page %1 (%2 of %3)…")
+                                  .arg(pageIdx + 1)
+                                  .arg(i + 1)
+                                  .arg(pagesToPrint.size()));
+        progress.setValue(i);
+        QCoreApplication::processEvents();
+
+        if (progress.wasCanceled()) {
+            cancelled = true;
+            break;
+        }
+
+        // Always render in ReadingMode::Light so dark/eye-comfort UI modes never affect printed output.
+        auto rendered = m_docManager->renderEngine()->renderPage(
+            m_info.docId, pageIdx, printScale, ReadingMode::Light);
+        if (rendered.isErr()) {
+            printer.abort();
+            progress.close();
+            cleanupSpoolTemp();
+            emit notifyRequested(QString("Failed to render page %1 for printing: %2")
+                                     .arg(pageIdx + 1)
+                                     .arg(rendered.error().message),
+                                 3);
+            return;
+        }
+
+        if (i > 0 && !printer.newPage()) {
+            printer.abort();
+            progress.close();
+            cleanupSpoolTemp();
+            emit notifyRequested("Printer stopped accepting pages.", 3);
+            return;
+        }
+
+        const QImage& img = rendered.value();
+        QSizeF targetSize = QSizeF(img.size());
+        targetSize.scale(paintRect.size(), Qt::KeepAspectRatio);
+        const QRectF targetRect(
+            paintRect.x() + (paintRect.width() - targetSize.width()) * 0.5,
+            paintRect.y() + (paintRect.height() - targetSize.height()) * 0.5,
+            targetSize.width(),
+            targetSize.height());
+        painter.drawImage(targetRect, img);
+    }
+
+    progress.close();
+
+    if (cancelled) {
+        // Abort immediately; temp spool file is discarded so finalPdfOutput is untouched.
+        printer.abort();
+        cleanupSpoolTemp();
+        emit notifyRequested("Print job cancelled.", 2);
+        QCoreApplication::processEvents();
+        return;
+    }
+
+    painter.end();
+
+    // Move finished temp PDF atomically to the user's chosen destination.
+    if (!spoolTempPath.isEmpty() && !finalPdfOutput.isEmpty()) {
+        if (QFile::exists(finalPdfOutput)) {
+            QFile::remove(finalPdfOutput);
+        }
+        if (!QFile::rename(spoolTempPath, finalPdfOutput)) {
+            if (!QFile::copy(spoolTempPath, finalPdfOutput)) {
+                cleanupSpoolTemp();
+                emit notifyRequested("Could not write printed PDF to the selected path.", 3);
+                return;
+            }
+            cleanupSpoolTemp();
+        }
+    }
+
+    emit notifyRequested(QString("Sent %1 page(s) to printer.").arg(pagesToPrint.size()), 1);
+}
+
+void DocumentTabWidget::handleTableOfContentsLoaded(uint64_t docId, const QVector<TocItem>& items) {
+    if (docId != m_info.docId) {
+        return;
+    }
+    m_outline->setTableOfContents(items);
 }
 
 void DocumentTabWidget::handlePageRendered(uint64_t docId, int pageIndex, int scaleKey, ReadingMode mode, bool isThumbnail) {

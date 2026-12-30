@@ -119,6 +119,10 @@ add_executable(PdfStudio WIN32
     src/modules/settings/SettingsWidget.cpp
     src/modules/reader/PdfViewport.hpp
     src/modules/reader/PdfViewport.cpp
+    src/modules/reader/OutlinePanel.hpp
+    src/modules/reader/OutlinePanel.cpp
+    src/modules/reader/PrintDialog.hpp
+    src/modules/reader/PrintDialog.cpp
     src/modules/reader/ThumbnailPanel.hpp
     src/modules/reader/ThumbnailPanel.cpp
     src/modules/reader/SearchBar.hpp
@@ -199,6 +203,7 @@ if(PDFSTUDIO_BUILD_TESTS AND EXISTS "${PDFAPP_DEPS_DIR}/googletest/CMakeLists.tx
         tests/unit/test_cache_and_queue.cpp
         tests/unit/test_stage1_tools.cpp
         tests/unit/test_stage2_tools.cpp
+        tests/unit/test_stage3.cpp
     )
     target_link_libraries(PdfStudioTests PRIVATE
         pdfstudio_core

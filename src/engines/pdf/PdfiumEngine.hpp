@@ -29,6 +29,7 @@ public:
     Result<QVector<SearchMatch>> searchText(uint64_t docId,
                                             const QString& query,
                                             const SearchOptions& options) override;
+    Result<QVector<TocItem>> getTableOfContents(uint64_t docId) override;
 
     static void applyReadingMode(QImage& image, ReadingMode mode);
 

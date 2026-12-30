@@ -15,6 +15,7 @@
 #include <QPushButton>
 #include <QSet>
 #include <QStackedWidget>
+#include <QVector>
 
 namespace pdfstudio {
 
@@ -27,13 +28,27 @@ public:
     void openPdfFile(const QString& filePath);
 
 protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
 
 private:
+    struct NavEntry {
+        NavPage page = NavPage::Home;
+        int toolId = 0;
+        QString docPath;
+        bool operator==(const NavEntry& other) const {
+            return page == other.page && toolId == other.toolId && docPath == other.docPath;
+        }
+    };
+
     void setupShortcuts();
     void promptOpenPdf();
     void navigateTo(NavPage page);
+    void recordNavHistory();
+    void navigateHistoryBack();
+    void navigateHistoryForward();
+    void applyNavEntry(const NavEntry& entry);
     void setSidebarVisible(bool visible);
     void toggleSidebar();
     void toggleFullScreen();
@@ -58,6 +73,9 @@ private:
     QHash<QString, QString> m_pendingPasswords;   // normalized path -> password awaiting open result
     QHash<QString, QString> m_tempUnlockedMap;    // normalized orig path -> temp decrypted PDF path
     QHash<QString, QString> m_tempToOriginal;     // normalized temp path -> real original PDF path
+    QVector<NavEntry> m_navHistory;
+    int m_navIndex = -1;
+    bool m_restoringHistory = false;
     bool m_sidebarVisibleBeforeFullScreen = true;
 };
 

@@ -90,6 +90,14 @@ ReaderWidget::ReaderWidget(DocumentManager* docManager,
     layout->addWidget(m_emptyState, 1);
     m_tabs->hide();
 
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int index) {
+        if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(index))) {
+            emit currentDocumentChanged(tab->info().filePath);
+        } else {
+            emit currentDocumentChanged({});
+        }
+    });
+
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, [this](int index) {
         if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(index))) {
             const uint64_t id = tab->docId();
@@ -109,6 +117,17 @@ ReaderWidget::ReaderWidget(DocumentManager* docManager,
                     if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
                         if (tab->docId() == docId) {
                             tab->handlePageRendered(docId, pageIndex, scaleKey, mode, isThumbnail);
+                        }
+                    }
+                }
+            });
+
+    connect(m_docManager, &DocumentManager::tableOfContentsLoaded,
+            this, [this](uint64_t docId, const QVector<TocItem>& items) {
+                for (int i = 0; i < m_tabs->count(); ++i) {
+                    if (auto* tab = qobject_cast<DocumentTabWidget*>(m_tabs->widget(i))) {
+                        if (tab->docId() == docId) {
+                            tab->handleTableOfContentsLoaded(docId, items);
                         }
                     }
                 }
@@ -192,6 +211,8 @@ void ReaderWidget::addDocumentTab(const DocumentInfo& info) {
             this, &ReaderWidget::sidebarToggleRequested);
     connect(tab, &DocumentTabWidget::openInToolRequested,
             this, &ReaderWidget::openInToolRequested);
+    connect(tab, &DocumentTabWidget::notifyRequested,
+            this, &ReaderWidget::notifyRequested);
     const QString label = QFileInfo(info.filePath).fileName();
     const int idx = m_tabs->addTab(tab, label);
     m_tabs->setTabToolTip(idx, info.filePath);

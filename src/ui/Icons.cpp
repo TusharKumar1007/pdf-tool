@@ -174,6 +174,17 @@ const char* svgBodyFor(IconId id) {
             <path d="m15 14 5-5-5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
             <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>
         )";
+    case IconId::Printer:
+        return R"(
+            <path d="M7 8V4.2A1.2 1.2 0 0 1 8.2 3h7.6A1.2 1.2 0 0 1 17 4.2V8" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <path d="M7 17H5.2A2.2 2.2 0 0 1 3 14.8v-4.6A2.2 2.2 0 0 1 5.2 8h13.6A2.2 2.2 0 0 1 21 10.2v4.6a2.2 2.2 0 0 1-2.2 2.2H17" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <rect x="7" y="14" width="10" height="7" rx="1.2" stroke="currentColor" stroke-width="1.75" fill="none"/>
+            <circle cx="17.5" cy="11.2" r="0.9" fill="currentColor"/>
+        )";
+    case IconId::Bookmark:
+        return R"(
+            <path d="M6.5 3.5h11a1.5 1.5 0 0 1 1.5 1.5v15.5l-7-4.5-7 4.5V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+        )";
     }
     return "";
 }

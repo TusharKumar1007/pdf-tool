@@ -101,6 +101,19 @@ void DocumentManager::extractPageTextAsync(uint64_t docId, int pageIndex) {
     });
 }
 
+void DocumentManager::getTableOfContentsAsync(uint64_t docId) {
+    (void)QtConcurrent::run([this, docId] {
+        auto res = m_engine.getTableOfContents(docId);
+        QVector<TocItem> items = res.isOk() ? std::move(res).value() : QVector<TocItem>{};
+        QMetaObject::invokeMethod(
+            this,
+            [this, docId, items = std::move(items)]() mutable {
+                emit tableOfContentsLoaded(docId, std::move(items));
+            },
+            Qt::QueuedConnection);
+    });
+}
+
 void DocumentManager::workerLoop() {
     while (!m_shuttingDown) {
         auto maybeJob = m_queue.popWait();

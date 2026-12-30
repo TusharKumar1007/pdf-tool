@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engines/pdf/IPdfRenderEngine.hpp"
+#include "modules/reader/OutlinePanel.hpp"
 #include "modules/reader/PdfViewport.hpp"
 #include "modules/reader/SearchBar.hpp"
 #include "modules/reader/ThumbnailPanel.hpp"
@@ -12,6 +13,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QWidget>
 
 namespace pdfstudio {
@@ -34,7 +36,9 @@ public:
     void nextPage();
     void prevPage();
     void showDocumentInfoDialog();
+    void printDocument();
     void handlePageRendered(uint64_t docId, int pageIndex, int scaleKey, ReadingMode mode, bool isThumbnail);
+    void handleTableOfContentsLoaded(uint64_t docId, const QVector<TocItem>& items);
     void handleSearchCompleted(uint64_t docId, const QString& query, const QVector<SearchMatch>& matches);
     void setSidebarVisibleState(bool visible);
     void applyTheme(AppTheme theme);
@@ -42,14 +46,20 @@ public:
 signals:
     void sidebarToggleRequested();
     void openInToolRequested(int toolId, const QString& filePath);
+    void notifyRequested(const QString& message, int level);
 
 private:
     DocumentInfo m_info;
     DocumentManager* m_docManager = nullptr;
     SearchService* m_searchService = nullptr;
 
+    QWidget* m_leftPanelHost = nullptr;
+    QPushButton* m_leftThumbsBtn = nullptr;
+    QPushButton* m_leftOutlineBtn = nullptr;
+    QStackedWidget* m_leftPanelStack = nullptr;
     PdfViewport* m_viewport = nullptr;
     ThumbnailPanel* m_thumbs = nullptr;
+    OutlinePanel* m_outline = nullptr;
     SearchBar* m_searchBar = nullptr;
 
     QPushButton* m_sidebarToggleBtn = nullptr;
@@ -61,6 +71,7 @@ private:
     QPushButton* m_fitWidthBtn = nullptr;
     QPushButton* m_fitPageBtn = nullptr;
     QPushButton* m_findBtn = nullptr;
+    QPushButton* m_printBtn = nullptr;
     QPushButton* m_toolsBtn = nullptr;
     QPushButton* m_infoBtn = nullptr;
     AppTheme m_theme = AppTheme::Light;
