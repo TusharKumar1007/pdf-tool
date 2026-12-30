@@ -35,6 +35,7 @@ signals:
     void tabCountChanged(int count);
     void currentDocumentChanged(const QString& filePath);
     void notifyRequested(const QString& message, int level);
+    void fileExported(const QString& filePath, const QString& subtitle);
 
 private:
     DocumentManager* m_docManager = nullptr;

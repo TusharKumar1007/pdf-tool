@@ -149,6 +149,13 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     m_findBtn->setToolTip("Search text (Ctrl+F)");
     m_findBtn->setCursor(Qt::PointingHandCursor);
 
+    m_annotateBtn = new QPushButton("  Annotate", toolbar);
+    m_annotateBtn->setObjectName("ToolbarChip");
+    m_annotateBtn->setCheckable(true);
+    m_annotateBtn->setIconSize(QSize(15, 15));
+    m_annotateBtn->setToolTip("Show/hide annotation tools");
+    m_annotateBtn->setCursor(Qt::PointingHandCursor);
+
     m_printBtn = new QPushButton(toolbar);
     m_printBtn->setObjectName("IconButton");
     m_printBtn->setIconSize(QSize(16, 16));
@@ -188,6 +195,7 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     tb->addWidget(m_modeCombo);
     tb->addStretch(1);
     tb->addWidget(m_findBtn);
+    tb->addWidget(m_annotateBtn);
     tb->addWidget(m_printBtn);
     tb->addWidget(m_toolsBtn);
     tb->addWidget(m_infoBtn);
@@ -203,6 +211,10 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
 
     m_searchBar = new SearchBar(this);
     root->addWidget(m_searchBar);
+
+    m_annotToolbar = new AnnotationToolbar(this);
+    m_annotToolbar->hide();
+    root->addWidget(m_annotToolbar);
 
     auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->setObjectName("ReaderSplitter");
@@ -237,16 +249,25 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     m_leftOutlineBtn->setCursor(Qt::PointingHandCursor);
     m_leftOutlineBtn->setFixedHeight(30);
 
+    m_leftNotesBtn = new QPushButton("Notes", tabStrip);
+    m_leftNotesBtn->setObjectName("LeftPanelTab");
+    m_leftNotesBtn->setCheckable(true);
+    m_leftNotesBtn->setCursor(Qt::PointingHandCursor);
+    m_leftNotesBtn->setFixedHeight(30);
+
     tsLayout->addWidget(m_leftThumbsBtn, 1);
     tsLayout->addWidget(m_leftOutlineBtn, 1);
+    tsLayout->addWidget(m_leftNotesBtn, 1);
     lpLayout->addWidget(tabStrip);
 
     m_leftPanelStack = new QStackedWidget(m_leftPanelHost);
     m_thumbs = new ThumbnailPanel(docManager, m_leftPanelStack);
     m_thumbs->setMinimumWidth(200);
     m_outline = new OutlinePanel(m_leftPanelStack);
+    m_notesPanel = new AnnotationsPanel(m_leftPanelStack);
     m_leftPanelStack->addWidget(m_thumbs);
     m_leftPanelStack->addWidget(m_outline);
+    m_leftPanelStack->addWidget(m_notesPanel);
     lpLayout->addWidget(m_leftPanelStack, 1);
 
     m_viewport = new PdfViewport(docManager, splitter);
@@ -265,6 +286,15 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     m_thumbs->setDocument(info);
     m_docManager->getTableOfContentsAsync(info.docId);
 
+    // Load any existing ISO 32000-1 annotations from disk
+    if (auto existing = PdfAnnotationEngine::readAnnotations(info.filePath); existing.isOk()) {
+        m_annotations = existing.value();
+        for (const auto& a : m_annotations) {
+            m_savedAnnotIds.insert(a.id);
+        }
+    }
+    refreshAnnotationsUi();
+
     applyTheme(settings->theme());
 
     // Connections
@@ -273,14 +303,82 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     connect(m_leftThumbsBtn, &QPushButton::clicked, this, [this] {
         m_leftThumbsBtn->setChecked(true);
         m_leftOutlineBtn->setChecked(false);
+        m_leftNotesBtn->setChecked(false);
         m_leftPanelStack->setCurrentIndex(0);
     });
     connect(m_leftOutlineBtn, &QPushButton::clicked, this, [this] {
         m_leftThumbsBtn->setChecked(false);
         m_leftOutlineBtn->setChecked(true);
+        m_leftNotesBtn->setChecked(false);
         m_leftPanelStack->setCurrentIndex(1);
     });
+    connect(m_leftNotesBtn, &QPushButton::clicked, this, [this] {
+        m_leftThumbsBtn->setChecked(false);
+        m_leftOutlineBtn->setChecked(false);
+        m_leftNotesBtn->setChecked(true);
+        m_leftPanelStack->setCurrentIndex(2);
+    });
     connect(m_outline, &OutlinePanel::pageSelected, m_viewport, &PdfViewport::goToPage);
+    connect(m_notesPanel, &AnnotationsPanel::annotationSelected, m_viewport, &PdfViewport::goToPage);
+    connect(m_notesPanel, &AnnotationsPanel::deleteAnnotationRequested, this, [this](const QString& id) {
+        m_annotUndo.append(m_annotations);
+        if (m_annotUndo.size() > 30) m_annotUndo.removeFirst();
+        m_annotRedo.clear();
+        m_annotations.erase(std::remove_if(m_annotations.begin(), m_annotations.end(),
+                                           [&id](const PdfAnnotation& a) { return a.id == id; }),
+                            m_annotations.end());
+        m_annotDirty = true;
+        refreshAnnotationsUi();
+    });
+
+    // Annotation toolbar wiring
+    connect(m_annotateBtn, &QPushButton::toggled, this, [this](bool show) {
+        m_annotToolbar->setVisible(show);
+        if (!show) {
+            m_annotToolbar->setActiveTool(AnnotationTool::None);
+            m_viewport->setAnnotationTool(AnnotationTool::None);
+        }
+    });
+    connect(m_annotToolbar, &AnnotationToolbar::toolChanged, m_viewport, &PdfViewport::setAnnotationTool);
+    connect(m_annotToolbar, &AnnotationToolbar::colorChanged, m_viewport, &PdfViewport::setAnnotationColor);
+    connect(m_annotToolbar, &AnnotationToolbar::strokeWidthChanged, m_viewport, &PdfViewport::setAnnotationStrokeWidth);
+    connect(m_annotToolbar, &AnnotationToolbar::undoRequested, this, &DocumentTabWidget::undoAnnotation);
+    connect(m_annotToolbar, &AnnotationToolbar::redoRequested, this, &DocumentTabWidget::redoAnnotation);
+    connect(m_annotToolbar, &AnnotationToolbar::saveRequested, this, [this] { saveAnnotations(true); });
+    connect(m_annotToolbar, &AnnotationToolbar::saveAsRequested, this, [this] { saveAnnotations(false); });
+    connect(m_viewport, &PdfViewport::annotationCreated, this, [this](PdfAnnotation ann) {
+        m_annotUndo.append(m_annotations);
+        if (m_annotUndo.size() > 30) m_annotUndo.removeFirst();
+        m_annotRedo.clear();
+        m_annotations.append(std::move(ann));
+        m_annotDirty = true;
+        refreshAnnotationsUi();
+    });
+    auto handleAnnotUpdate = [this](PdfAnnotation updated) {
+        for (int i = 0; i < m_annotations.size(); ++i) {
+            if (m_annotations[i].id == updated.id) {
+                m_annotUndo.append(m_annotations);
+                if (m_annotUndo.size() > 30) m_annotUndo.removeFirst();
+                m_annotRedo.clear();
+                m_annotations[i] = std::move(updated);
+                m_annotDirty = true;
+                refreshAnnotationsUi();
+                return;
+            }
+        }
+    };
+    connect(m_viewport, &PdfViewport::annotationUpdated, this, handleAnnotUpdate);
+    connect(m_notesPanel, &AnnotationsPanel::annotationUpdated, this, handleAnnotUpdate);
+    connect(m_viewport, &PdfViewport::deleteAnnotationRequested, this, [this](const QString& id) {
+        m_annotUndo.append(m_annotations);
+        if (m_annotUndo.size() > 30) m_annotUndo.removeFirst();
+        m_annotRedo.clear();
+        m_annotations.erase(std::remove_if(m_annotations.begin(), m_annotations.end(),
+                                           [&id](const PdfAnnotation& a) { return a.id == id; }),
+                            m_annotations.end());
+        m_annotDirty = true;
+        refreshAnnotationsUi();
+    });
     connect(m_prevBtn, &QPushButton::clicked, this, &DocumentTabWidget::prevPage);
     connect(m_nextBtn, &QPushButton::clicked, this, &DocumentTabWidget::nextPage);
     connect(m_pageSpin, &QSpinBox::valueChanged, this, [this](int val) {
@@ -393,11 +491,13 @@ void DocumentTabWidget::applyTheme(AppTheme theme) {
     m_fitWidthBtn->setIcon(Icons::get(IconId::FitWidth, p.textPrimary, 16));
     m_fitPageBtn->setIcon(Icons::get(IconId::FitPage, p.textPrimary, 16));
     m_findBtn->setIcon(Icons::get(IconId::Search, p.textPrimary, 15));
+    m_annotateBtn->setIcon(Icons::getDual(IconId::Pen, p.textPrimary, p.accent, 15));
     m_printBtn->setIcon(Icons::get(IconId::Printer, p.textPrimary, 16));
     m_toolsBtn->setIcon(Icons::get(IconId::Wrench, p.textPrimary, 15));
     m_infoBtn->setIcon(Icons::get(IconId::Info, p.textSecondary, 17));
     m_leftThumbsBtn->setIcon(Icons::getDual(IconId::LayoutGrid, p.textSecondary, p.accent, 14));
     m_leftOutlineBtn->setIcon(Icons::getDual(IconId::Bookmark, p.textSecondary, p.accent, 14));
+    m_leftNotesBtn->setIcon(Icons::getDual(IconId::StickyNote, p.textSecondary, p.accent, 14));
 
     QString accentSoft = "#E8F0FE";
     if (theme == AppTheme::Dark) {
@@ -433,7 +533,90 @@ void DocumentTabWidget::applyTheme(AppTheme theme) {
     }
 
     m_outline->applyTheme(theme);
+    m_notesPanel->applyTheme(theme);
+    m_annotToolbar->applyTheme(theme);
+    m_viewport->setTheme(theme);
     m_searchBar->applyTheme(theme);
+}
+
+void DocumentTabWidget::refreshAnnotationsUi() {
+    m_notesPanel->setAnnotations(m_annotations);
+    m_annotToolbar->setUndoRedoEnabled(!m_annotUndo.isEmpty(), !m_annotRedo.isEmpty());
+    m_annotToolbar->setDirty(m_annotDirty);
+
+    // Only draw unsaved annotations as vector overlays so already-saved annotations
+    // rendered by PDFium's /AP streams never double-darken!
+    QVector<PdfAnnotation> pending;
+    for (const auto& a : m_annotations) {
+        if (!m_savedAnnotIds.contains(a.id)) {
+            pending.append(a);
+        }
+    }
+    m_viewport->setPendingAnnotations(pending);
+}
+
+void DocumentTabWidget::undoAnnotation() {
+    if (m_annotUndo.isEmpty()) return;
+    m_annotRedo.append(m_annotations);
+    m_annotations = m_annotUndo.takeLast();
+    m_annotDirty = true;
+    refreshAnnotationsUi();
+}
+
+void DocumentTabWidget::redoAnnotation() {
+    if (m_annotRedo.isEmpty()) return;
+    m_annotUndo.append(m_annotations);
+    m_annotations = m_annotRedo.takeLast();
+    m_annotDirty = true;
+    refreshAnnotationsUi();
+}
+
+void DocumentTabWidget::copySelectedText() {
+    if (m_viewport->copySelectedText()) {
+        emit notifyRequested("Copied selected text to clipboard.", 1);
+    }
+}
+
+void DocumentTabWidget::saveAnnotations(bool inPlace) {
+    QString outPath = m_info.filePath;
+    if (inPlace) {
+        const auto reply = QMessageBox::question(
+            this,
+            "Save Annotations In-Place",
+            QString("Save %1 annotation(s) directly into:\n%2\n\nThis updates the original file.")
+                .arg(m_annotations.size())
+                .arg(m_info.filePath),
+            QMessageBox::Save | QMessageBox::Cancel,
+            QMessageBox::Save);
+        if (reply != QMessageBox::Save) {
+            return;
+        }
+    } else {
+        const QFileInfo fi(m_info.filePath);
+        const QString defaultOut = QDir(fi.absolutePath()).filePath(fi.completeBaseName() + "_annotated.pdf");
+        outPath = QFileDialog::getSaveFileName(this, "Save Annotated PDF", defaultOut, "PDF Files (*.pdf)");
+        if (outPath.isEmpty()) {
+            return;
+        }
+    }
+
+    // OS Save As dialog already confirms overwriting an existing file; for in-place we confirmed above.
+    const bool allowOverwrite = true;
+    const auto res = PdfAnnotationEngine::saveAnnotations(m_info.filePath, outPath, m_annotations, allowOverwrite);
+    if (res.isErr()) {
+        emit notifyRequested(QString("Could not save annotations: %1").arg(res.error().message), 3);
+        return;
+    }
+
+    if (inPlace) {
+        m_annotDirty = false;
+        refreshAnnotationsUi();
+        emit notifyRequested("Annotations saved directly into PDF.", 1);
+        emit fileExported(m_info.filePath, "Annotations Saved");
+    } else {
+        emit notifyRequested(QString("Saved annotated copy: %1").arg(QFileInfo(outPath).fileName()), 1);
+        emit fileExported(outPath, "Annotated PDF Saved");
+    }
 }
 
 void DocumentTabWidget::activateSearch() {
@@ -717,6 +900,9 @@ void DocumentTabWidget::printDocument() {
     }
 
     emit notifyRequested(QString("Sent %1 page(s) to printer.").arg(pagesToPrint.size()), 1);
+    if (isPdfVirtualPrinter && !finalPdfOutput.isEmpty()) {
+        emit fileExported(finalPdfOutput, "Printed PDF Saved");
+    }
 }
 
 void DocumentTabWidget::handleTableOfContentsLoaded(uint64_t docId, const QVector<TocItem>& items) {

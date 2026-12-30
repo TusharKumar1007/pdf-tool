@@ -45,6 +45,9 @@ public:
     int maxCacheMB() const;
     void setMaxCacheMB(int mb);
 
+    bool showOutputPopup() const;
+    void setShowOutputPopup(bool enabled);
+
     QStringList recentDocuments() const;
     void addRecentDocument(const QString& path);
     void removeRecentDocument(const QString& path);
@@ -56,6 +59,7 @@ signals:
     void themeChanged(pdfstudio::AppTheme theme);
     void readingModeChanged(pdfstudio::ReadingMode mode);
     void recentDocumentsChanged();
+    void outputPopupSettingChanged(bool enabled);
 
 private:
     QSettings m_settings;

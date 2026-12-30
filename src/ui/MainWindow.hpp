@@ -7,6 +7,7 @@
 #include "services/DocumentManager.hpp"
 #include "services/SearchService.hpp"
 #include "settings/SettingsService.hpp"
+#include "ui/OutputPopup.hpp"
 #include "ui/SidebarWidget.hpp"
 #include "ui/ToastBanner.hpp"
 
@@ -29,6 +30,7 @@ public:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
 
@@ -68,6 +70,7 @@ private:
     ToolsHubWidget* m_toolsWidget = nullptr;
     SettingsWidget* m_settingsWidget = nullptr;
     ToastBanner* m_toast = nullptr;
+    OutputPopup* m_outputPopup = nullptr;
     QSet<QString> m_openingPaths;
     QHash<QString, QString> m_sessionPasswords;   // normalized path -> verified password (RAM only)
     QHash<QString, QString> m_pendingPasswords;   // normalized path -> password awaiting open result

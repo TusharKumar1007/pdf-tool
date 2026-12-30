@@ -445,4 +445,77 @@ Result<QVector<TocItem>> PdfiumEngine::getTableOfContents(uint64_t docId) {
     return Result<QVector<TocItem>>::ok(std::move(items));
 }
 
+int PdfiumEngine::charIndexAtPos(uint64_t docId, int pageIndex, QPointF pdfPos, double tolerance) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_docs.find(docId);
+    if (it == m_docs.end() || !it->second.handle ||
+        pageIndex < 0 || pageIndex >= it->second.pageCount) {
+        return -1;
+    }
+
+    auto doc = static_cast<FPDF_DOCUMENT>(it->second.handle);
+    FPDF_PAGE page = FPDF_LoadPage(doc, pageIndex);
+    if (!page) return -1;
+    FPDF_TEXTPAGE textPage = FPDFText_LoadPage(page);
+    int idx = -1;
+    if (textPage) {
+        idx = FPDFText_GetCharIndexAtPos(textPage, pdfPos.x(), pdfPos.y(), tolerance, tolerance);
+        FPDFText_ClosePage(textPage);
+    }
+    FPDF_ClosePage(page);
+    return idx >= 0 ? idx : -1;
+}
+
+TextSelectionInfo PdfiumEngine::getTextSelection(uint64_t docId, int pageIndex, int charA, int charB) {
+    TextSelectionInfo info;
+    if (charA < 0 || charB < 0) return info;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_docs.find(docId);
+    if (it == m_docs.end() || !it->second.handle ||
+        pageIndex < 0 || pageIndex >= it->second.pageCount) {
+        return info;
+    }
+
+    auto doc = static_cast<FPDF_DOCUMENT>(it->second.handle);
+    FPDF_PAGE page = FPDF_LoadPage(doc, pageIndex);
+    if (!page) return info;
+    FPDF_TEXTPAGE textPage = FPDFText_LoadPage(page);
+    if (!textPage) {
+        FPDF_ClosePage(page);
+        return info;
+    }
+
+    const int total = FPDFText_CountChars(textPage);
+    if (total > 0) {
+        const int start = std::clamp(std::min(charA, charB), 0, total - 1);
+        const int end = std::clamp(std::max(charA, charB), 0, total - 1);
+        const int count = end - start + 1;
+        info.pageIndex = pageIndex;
+        info.startChar = start;
+        info.charCount = count;
+
+        std::vector<unsigned short> buf(static_cast<size_t>(count) + 1, 0);
+        const int copied = FPDFText_GetText(textPage, start, count, buf.data());
+        if (copied > 1) {
+            info.text = QString::fromUtf16(reinterpret_cast<const char16_t*>(buf.data()), copied - 1);
+        }
+
+        const int rectCount = FPDFText_CountRects(textPage, start, count);
+        QVector<QRectF> rawRects;
+        rawRects.reserve(std::max(0, rectCount));
+        for (int r = 0; r < rectCount; ++r) {
+            double left = 0, top = 0, right = 0, bottom = 0;
+            if (FPDFText_GetRect(textPage, r, &left, &top, &right, &bottom)) {
+                rawRects.append(QRectF(QPointF(left, bottom), QPointF(right, top)));
+            }
+        }
+        info.quadRects = mergeSameLineRects(rawRects);
+    }
+
+    FPDFText_ClosePage(textPage);
+    FPDF_ClosePage(page);
+    return info;
+}
+
 } // namespace pdfstudio

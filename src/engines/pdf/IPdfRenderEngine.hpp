@@ -43,6 +43,14 @@ struct TocItem {
     QVector<TocItem> children;
 };
 
+struct TextSelectionInfo {
+    int pageIndex = -1;
+    int startChar = -1;
+    int charCount = 0;
+    QString text;
+    QVector<QRectF> quadRects; // PDF page-space rects (bottom-left origin), merged per line
+};
+
 struct DocumentInfo {
     uint64_t docId = 0;
     QString filePath;

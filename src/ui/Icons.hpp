@@ -40,7 +40,19 @@ enum class IconId {
     Undo,
     Redo,
     Printer,
-    Bookmark
+    Bookmark,
+    Pointer,
+    Highlighter,
+    Underline,
+    Strikethrough,
+    StickyNote,
+    TypeText,
+    Pen,
+    Square,
+    Circle,
+    LineShape,
+    Save,
+    Eraser
 };
 
 /**

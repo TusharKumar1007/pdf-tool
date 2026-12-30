@@ -213,6 +213,8 @@ void ReaderWidget::addDocumentTab(const DocumentInfo& info) {
             this, &ReaderWidget::openInToolRequested);
     connect(tab, &DocumentTabWidget::notifyRequested,
             this, &ReaderWidget::notifyRequested);
+    connect(tab, &DocumentTabWidget::fileExported,
+            this, &ReaderWidget::fileExported);
     const QString label = QFileInfo(info.filePath).fileName();
     const int idx = m_tabs->addTab(tab, label);
     m_tabs->setTabToolTip(idx, info.filePath);

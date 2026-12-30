@@ -1,11 +1,29 @@
 #include "modules/reader/PdfViewport.hpp"
 #include "settings/ThemeService.hpp"
+#include "ui/Icons.hpp"
 
+#include <QApplication>
+#include <QClipboard>
+#include <QColorDialog>
+#include <QDialog>
+#include <QFontMetricsF>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPaintEvent>
+#include <QPixmap>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollBar>
+#include <QSpinBox>
+#include <QToolTip>
+#include <QUuid>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -16,6 +34,7 @@ PdfViewport::PdfViewport(DocumentManager* docManager, QWidget* parent)
     : QAbstractScrollArea(parent), m_docManager(docManager) {
     setObjectName("PdfScrollArea");
     viewport()->setAutoFillBackground(false);
+    viewport()->setMouseTracking(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 
@@ -494,6 +513,172 @@ void PdfViewport::paintEvent(QPaintEvent* /*event*/) {
             }
             painter.restore();
         }
+
+        // Draw unsaved interactive annotation overlays & live drag preview
+        if (item.pageIndex < m_doc.pageSizesPts.size() &&
+            (!m_pendingAnnotations.isEmpty() || (m_drawingAnnot && m_drawPageIndex == item.pageIndex))) {
+            const double pageHeightPts = m_doc.pageSizesPts[item.pageIndex].height();
+            auto toScreen = [&](const QPointF& pdfPt) {
+                return QPointF(screenRect.left() + pdfPt.x() * baseFactor,
+                               screenRect.top() + (pageHeightPts - pdfPt.y()) * baseFactor);
+            };
+            auto toScreenRect = [&](const QRectF& pdfR) {
+                const QPointF p1 = toScreen(QPointF(pdfR.left(), pdfR.bottom()));
+                const QPointF p2 = toScreen(QPointF(pdfR.right(), pdfR.top()));
+                return QRectF(p1, p2).normalized();
+            };
+            auto drawOneAnnot = [&](const PdfAnnotation& ann) {
+                painter.save();
+                painter.setRenderHint(QPainter::Antialiasing, true);
+                QColor col = ann.color;
+                const double penW = std::max(1.0, ann.borderWidth * baseFactor);
+
+                switch (ann.type) {
+                case AnnotationType::Highlight: {
+                    if (!matchedDarkPage) {
+                        painter.setCompositionMode(QPainter::CompositionMode_Multiply);
+                        col.setAlphaF(static_cast<float>(std::clamp(ann.opacity, 0.35, 0.85)));
+                    } else {
+                        col.setAlphaF(static_cast<float>(std::clamp(ann.opacity, 0.18, 0.50)));
+                    }
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(col);
+                    const auto rects = ann.quadRects.isEmpty() ? QVector<QRectF>{ann.rect} : ann.quadRects;
+                    for (const QRectF& r : rects) {
+                        painter.drawRoundedRect(toScreenRect(r), 2.0, 2.0);
+                    }
+                    break;
+                }
+                case AnnotationType::Underline: {
+                    painter.setPen(QPen(col, std::max(1.5, penW), Qt::SolidLine, Qt::RoundCap));
+                    const auto rects = ann.quadRects.isEmpty() ? QVector<QRectF>{ann.rect} : ann.quadRects;
+                    for (const QRectF& r : rects) {
+                        const QRectF sr = toScreenRect(r);
+                        const double uy = sr.bottom() + 2.2; // Crisp breathing gap below text
+                        painter.drawLine(QPointF(sr.left(), uy), QPointF(sr.right(), uy));
+                    }
+                    break;
+                }
+                case AnnotationType::Strikethrough: {
+                    painter.setPen(QPen(col, std::max(1.5, penW), Qt::SolidLine, Qt::RoundCap));
+                    const auto rects = ann.quadRects.isEmpty() ? QVector<QRectF>{ann.rect} : ann.quadRects;
+                    for (const QRectF& r : rects) {
+                        const QRectF sr = toScreenRect(r);
+                        const double my = sr.center().y();
+                        painter.drawLine(QPointF(sr.left(), my), QPointF(sr.right(), my));
+                    }
+                    break;
+                }
+                case AnnotationType::Rectangle: {
+                    painter.setPen(QPen(col, penW));
+                    painter.setBrush(Qt::NoBrush);
+                    painter.drawRect(toScreenRect(ann.rect));
+                    break;
+                }
+                case AnnotationType::Ellipse: {
+                    painter.setPen(QPen(col, penW));
+                    painter.setBrush(Qt::NoBrush);
+                    painter.drawEllipse(toScreenRect(ann.rect));
+                    break;
+                }
+                case AnnotationType::Line: {
+                    painter.setPen(QPen(col, penW, Qt::SolidLine, Qt::RoundCap));
+                    painter.drawLine(toScreen(ann.lineStart), toScreen(ann.lineEnd));
+                    break;
+                }
+                case AnnotationType::Ink: {
+                    painter.setPen(QPen(col, penW, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                    painter.setBrush(Qt::NoBrush);
+                    for (const auto& path : ann.inkPaths) {
+                        if (path.size() < 2) continue;
+                        QPolygonF poly;
+                        poly.reserve(path.size());
+                        for (const QPointF& pt : path) poly.append(toScreen(pt));
+                        painter.drawPolyline(poly);
+                    }
+                    break;
+                }
+                case AnnotationType::StickyNote: {
+                    const QRectF sr = toScreenRect(ann.rect);
+                    painter.setPen(QPen(QColor(90, 65, 10), 1.0));
+                    painter.setBrush(col);
+                    painter.drawRoundedRect(sr, 3.0, 3.0);
+                    painter.setPen(QPen(QColor(90, 65, 10), 1.2));
+                    painter.drawLine(QPointF(sr.left() + sr.width() * 0.22, sr.top() + sr.height() * 0.35),
+                                     QPointF(sr.right() - sr.width() * 0.22, sr.top() + sr.height() * 0.35));
+                    painter.drawLine(QPointF(sr.left() + sr.width() * 0.22, sr.top() + sr.height() * 0.58),
+                                     QPointF(sr.right() - sr.width() * 0.35, sr.top() + sr.height() * 0.58));
+                    break;
+                }
+                case AnnotationType::FreeText: {
+                    const QRectF sr = toScreenRect(ann.rect);
+                    QFont f = painter.font();
+                    f.setPointSizeF(std::max(8.0, ann.fontSize * item.zoom));
+                    f.setBold(ann.bold);
+                    f.setItalic(ann.italic);
+                    f.setUnderline(ann.underline);
+                    painter.setFont(f);
+                    painter.setPen(col);
+                    Qt::Alignment align = Qt::AlignLeft | Qt::AlignTop;
+                    if (ann.textAlign == 1) align = Qt::AlignHCenter | Qt::AlignTop;
+                    else if (ann.textAlign == 2) align = Qt::AlignRight | Qt::AlignTop;
+                    painter.drawText(sr.adjusted(2, 2, -2, -2), Qt::TextWordWrap | align, ann.contents);
+                    break;
+                }
+                }
+                painter.restore();
+            };
+
+            for (const auto& ann : m_pendingAnnotations) {
+                if (ann.pageIndex == item.pageIndex) {
+                    drawOneAnnot(ann);
+                }
+            }
+
+            if (m_drawingAnnot && m_drawPageIndex == item.pageIndex) {
+                PdfAnnotation preview;
+                preview.pageIndex = m_drawPageIndex;
+                preview.color = m_annotColor;
+                preview.borderWidth = m_annotStrokeWidth;
+                preview.opacity = 0.45;
+                const QRectF dragPdfRect = QRectF(m_drawStartPdf, m_drawCurPdf).normalized();
+                switch (m_annotTool) {
+                case AnnotationTool::Highlight:     preview.type = AnnotationType::Highlight; preview.quadRects = {dragPdfRect}; break;
+                case AnnotationTool::Underline:     preview.type = AnnotationType::Underline; preview.quadRects = {dragPdfRect}; break;
+                case AnnotationTool::Strikethrough: preview.type = AnnotationType::Strikethrough; preview.quadRects = {dragPdfRect}; break;
+                case AnnotationTool::Rectangle:     preview.type = AnnotationType::Rectangle; preview.rect = dragPdfRect; break;
+                case AnnotationTool::Ellipse:       preview.type = AnnotationType::Ellipse; preview.rect = dragPdfRect; break;
+                case AnnotationTool::Line:          preview.type = AnnotationType::Line; preview.lineStart = m_drawStartPdf; preview.lineEnd = m_drawCurPdf; break;
+                case AnnotationTool::Ink:           preview.type = AnnotationType::Ink; preview.inkPaths = {m_drawInkPts}; break;
+                default: break;
+                }
+                if (m_annotTool != AnnotationTool::None) {
+                    drawOneAnnot(preview);
+                }
+            }
+        }
+
+        // Draw crisp PDFium text selection highlight (PDFgear-style)
+        if (!m_activeSelection.quadRects.isEmpty() &&
+            m_activeSelection.pageIndex == item.pageIndex &&
+            item.pageIndex < m_doc.pageSizesPts.size()) {
+            const double pageHeightPts = m_doc.pageSizesPts[item.pageIndex].height();
+            painter.save();
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            const QColor selCol = matchedDarkPage
+                ? QColor(59, 130, 246, 110)
+                : QColor(59, 130, 246, 85);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(selCol);
+            for (const QRectF& pr : m_activeSelection.quadRects) {
+                const double lx = screenRect.left() + pr.left() * baseFactor;
+                const double ty = screenRect.top() + (pageHeightPts - pr.bottom()) * baseFactor;
+                const double rw = pr.width() * baseFactor;
+                const double rh = std::abs(pr.height()) * baseFactor;
+                painter.drawRoundedRect(QRectF(lx, ty, rw, rh).adjusted(-1.0, -0.5, 1.0, 0.5), 2.0, 2.0);
+            }
+            painter.restore();
+        }
     }
 }
 
@@ -526,7 +711,534 @@ void PdfViewport::wheelEvent(QWheelEvent* event) {
     QAbstractScrollArea::wheelEvent(event);
 }
 
+void PdfViewport::setAnnotationTool(AnnotationTool tool) {
+    m_annotTool = tool;
+    m_drawingAnnot = false;
+    m_drawInkPts.clear();
+    if (tool == AnnotationTool::None) {
+        const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
+                                verticalScrollBar()->maximum() > 0;
+        viewport()->setCursor(scrollable ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    } else if (tool == AnnotationTool::FreeText) {
+        viewport()->setCursor(Qt::IBeamCursor);
+    } else if (tool == AnnotationTool::StickyNote) {
+        viewport()->setCursor(Qt::PointingHandCursor);
+    } else if (tool == AnnotationTool::Ink) {
+        const QPixmap pm = Icons::get(IconId::Pen, m_annotColor, 22).pixmap(22, 22);
+        viewport()->setCursor(QCursor(pm, 2, 20));
+    } else if (tool == AnnotationTool::Eraser) {
+        const ThemePalette p = ThemeService::paletteFor(m_theme);
+        const QPixmap pm = Icons::get(IconId::Eraser, p.textPrimary, 22).pixmap(22, 22);
+        viewport()->setCursor(QCursor(pm, 10, 12));
+    } else {
+        viewport()->setCursor(Qt::CrossCursor);
+    }
+}
+
+void PdfViewport::setAnnotationColor(const QColor& color) {
+    if (color.isValid()) {
+        m_annotColor = color;
+        if (m_annotTool == AnnotationTool::Ink) {
+            const QPixmap pm = Icons::get(IconId::Pen, m_annotColor, 22).pixmap(22, 22);
+            viewport()->setCursor(QCursor(pm, 2, 20));
+        }
+    }
+}
+
+void PdfViewport::setAnnotationStrokeWidth(double widthPts) {
+    m_annotStrokeWidth = std::clamp(widthPts, 0.5, 12.0);
+}
+
+void PdfViewport::setPendingAnnotations(const QVector<PdfAnnotation>& pending) {
+    m_pendingAnnotations = pending;
+    viewport()->update();
+}
+
+void PdfViewport::setTheme(AppTheme theme) {
+    m_theme = theme;
+}
+
+void PdfViewport::eraseAtPdfPoint(int pageIndex, const QPointF& pdfPt) {
+    constexpr double kHitTol = 8.0;
+    auto pointToSegDist = [](const QPointF& p, const QPointF& a, const QPointF& b) {
+        const double dx = b.x() - a.x();
+        const double dy = b.y() - a.y();
+        const double lenSq = dx * dx + dy * dy;
+        if (lenSq < 1e-6) return QLineF(p, a).length();
+        const double t = std::clamp(((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / lenSq, 0.0, 1.0);
+        return QLineF(p, QPointF(a.x() + t * dx, a.y() + t * dy)).length();
+    };
+
+    for (int i = static_cast<int>(m_pendingAnnotations.size()) - 1; i >= 0; --i) {
+        const auto& a = m_pendingAnnotations[i];
+        if (a.pageIndex != pageIndex) continue;
+        bool hit = false;
+        if (a.type == AnnotationType::Ink) {
+            for (const auto& path : a.inkPaths) {
+                for (int k = 1; k < path.size(); ++k) {
+                    if (pointToSegDist(pdfPt, path[k - 1], path[k]) <= kHitTol + a.borderWidth) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) break;
+            }
+        } else if (a.type == AnnotationType::Line) {
+            hit = pointToSegDist(pdfPt, a.lineStart, a.lineEnd) <= kHitTol + a.borderWidth;
+        } else if (a.type == AnnotationType::Rectangle || a.type == AnnotationType::Ellipse) {
+            hit = a.rect.adjusted(-kHitTol, -kHitTol, kHitTol, kHitTol).contains(pdfPt);
+        }
+        if (hit) {
+            const QString id = a.id;
+            m_pendingAnnotations.removeAt(i);
+            viewport()->update();
+            emit deleteAnnotationRequested(id);
+            return;
+        }
+    }
+}
+
+void PdfViewport::showSelectionMenu(const QPoint& globalPos) {
+    if (m_activeSelection.quadRects.isEmpty() || m_activeSelection.charCount < 1) {
+        return;
+    }
+
+    const ThemePalette p = ThemeService::paletteFor(m_theme);
+    QString accentSoft = "#E8F0FE";
+    if (m_theme == AppTheme::Dark) accentSoft = "#1F2F4C";
+    else if (m_theme == AppTheme::EyeComfort) accentSoft = "#E4D4BE";
+
+    auto* popup = new QFrame(this, Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+    popup->setAttribute(Qt::WA_DeleteOnClose, true);
+    popup->setAttribute(Qt::WA_TranslucentBackground, true);
+    popup->setObjectName("SelectionPopupHost");
+    popup->setStyleSheet("QFrame#SelectionPopupHost { background: transparent; border: none; }");
+
+    auto* hostLay = new QVBoxLayout(popup);
+    hostLay->setContentsMargins(0, 0, 0, 0);
+    hostLay->setSpacing(0);
+
+    auto* card = new QFrame(popup);
+    card->setObjectName("SelectionPopup");
+    card->setStyleSheet(QString(
+        "QFrame#SelectionPopup {"
+        "  background: %1; border: 1px solid %2; border-radius: 10px;"
+        "}"
+        "QPushButton#SelActionBtn {"
+        "  background: transparent; border: none; border-radius: 6px;"
+        "  color: %3; font-size: 12.5px; text-align: left; padding: 6px 10px;"
+        "}"
+        "QPushButton#SelActionBtn:hover { background: %4; color: %5; }"
+        "QPushButton#SelRemoveBtn {"
+        "  background: transparent; border: none; border-radius: 6px;"
+        "  color: #DC2626; font-size: 12.5px; text-align: left; padding: 6px 10px;"
+        "}"
+        "QPushButton#SelRemoveBtn:hover { background: rgba(220, 38, 38, 0.14); }"
+        "QFrame#SelDiv { background: %2; max-height: 1px; min-height: 1px; margin: 2px 6px; }"
+    ).arg(p.surfaceBg.name(), p.border.name(), p.textPrimary.name(), accentSoft, p.accent.name()));
+    hostLay->addWidget(card);
+
+    auto* lay = new QVBoxLayout(card);
+    lay->setContentsMargins(6, 6, 6, 6);
+    lay->setSpacing(2);
+
+    auto makeMarkup = [this, popup](AnnotationType type, const QColor& col) {
+        PdfAnnotation ann;
+        ann.id = QString("pdfstudio_%1").arg(QUuid::createUuid().toString(QUuid::Id128).left(12));
+        ann.pageIndex = m_activeSelection.pageIndex;
+        ann.type = type;
+        ann.quadRects = m_activeSelection.quadRects;
+        ann.color = col;
+        ann.borderWidth = 1.6;
+        ann.opacity = (type == AnnotationType::Highlight) ? 0.50 : 1.0;
+        ann.contents = m_activeSelection.text.simplified().left(80);
+        emit annotationCreated(ann);
+        m_activeSelection = TextSelectionInfo{};
+        viewport()->update();
+        popup->close();
+    };
+
+    // Copy row
+    auto* copyBtn = new QPushButton("Copy", card);
+    copyBtn->setObjectName("SelActionBtn");
+    copyBtn->setCursor(Qt::PointingHandCursor);
+    connect(copyBtn, &QPushButton::clicked, popup, [this, popup] {
+        copySelectedText();
+        popup->close();
+    });
+    lay->addWidget(copyBtn);
+
+    auto* div1 = new QFrame(card);
+    div1->setObjectName("SelDiv");
+    lay->addWidget(div1);
+
+    // Helper: label applies current color; clickable dot opens custom color picker!
+    auto addMarkupRow = [&](const QString& label, AnnotationType type, QColor* storedColor) {
+        auto* row = new QHBoxLayout();
+        row->setContentsMargins(0, 0, 4, 0);
+        row->setSpacing(6);
+
+        auto* actBtn = new QPushButton(label, card);
+        actBtn->setObjectName("SelActionBtn");
+        actBtn->setCursor(Qt::PointingHandCursor);
+        actBtn->setMinimumWidth(116);
+        connect(actBtn, &QPushButton::clicked, popup, [makeMarkup, type, storedColor] {
+            makeMarkup(type, *storedColor);
+        });
+
+        auto* dot = new QPushButton(card);
+        dot->setFixedSize(16, 16);
+        dot->setCursor(Qt::PointingHandCursor);
+        dot->setToolTip("Pick custom color");
+        dot->setStyleSheet(QString(
+            "QPushButton { background: %1; border-radius: 8px; border: 1.5px solid %2; padding: 0; }"
+            "QPushButton:hover { border-color: %3; }")
+                               .arg(storedColor->name(), p.border.name(), p.accent.name()));
+        connect(dot, &QPushButton::clicked, popup, [this, dot, storedColor, p, makeMarkup, type] {
+            const QColor picked = QColorDialog::getColor(*storedColor, this, "Choose Color");
+            if (picked.isValid()) {
+                *storedColor = picked;
+                dot->setStyleSheet(QString(
+                    "QPushButton { background: %1; border-radius: 8px; border: 1.5px solid %2; padding: 0; }"
+                    "QPushButton:hover { border-color: %3; }")
+                                       .arg(picked.name(), p.border.name(), p.accent.name()));
+                makeMarkup(type, picked);
+            }
+        });
+
+        row->addWidget(actBtn, 1);
+        row->addWidget(dot, 0, Qt::AlignVCenter);
+        lay->addLayout(row);
+    };
+
+    addMarkupRow("Highlight", AnnotationType::Highlight, &m_hlColor);
+    addMarkupRow("Underline", AnnotationType::Underline, &m_ulColor);
+    addMarkupRow("Strikethrough", AnnotationType::Strikethrough, &m_stColor);
+
+    // Detect any overlapping Highlight/Underline/Strikethrough annotations to offer "Remove Markup"
+    QStringList overlappingIds;
+    for (const auto& a : m_pendingAnnotations) {
+        if (a.pageIndex != m_activeSelection.pageIndex) continue;
+        if (a.type != AnnotationType::Highlight &&
+            a.type != AnnotationType::Underline &&
+            a.type != AnnotationType::Strikethrough) {
+            continue;
+        }
+        bool overlaps = false;
+        const auto aRects = a.quadRects.isEmpty() ? QVector<QRectF>{a.rect} : a.quadRects;
+        for (const QRectF& sr : m_activeSelection.quadRects) {
+            for (const QRectF& ar : aRects) {
+                if (sr.adjusted(-2, -2, 2, 2).intersects(ar.adjusted(-2, -2, 2, 2))) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (overlaps) break;
+        }
+        if (overlaps) overlappingIds.append(a.id);
+    }
+
+    if (!overlappingIds.isEmpty()) {
+        auto* div2 = new QFrame(card);
+        div2->setObjectName("SelDiv");
+        lay->addWidget(div2);
+
+        auto* remBtn = new QPushButton("Remove Markup", card);
+        remBtn->setObjectName("SelRemoveBtn");
+        remBtn->setCursor(Qt::PointingHandCursor);
+        connect(remBtn, &QPushButton::clicked, popup, [this, popup, overlappingIds] {
+            for (const QString& id : overlappingIds) {
+                emit deleteAnnotationRequested(id);
+            }
+            m_activeSelection = TextSelectionInfo{};
+            viewport()->update();
+            popup->close();
+        });
+        lay->addWidget(remBtn);
+    }
+
+    popup->adjustSize();
+    popup->move(globalPos);
+    popup->show();
+}
+
+bool PdfViewport::copySelectedText() {
+    if (m_activeSelection.text.isEmpty()) {
+        return false;
+    }
+    if (QClipboard* cb = QApplication::clipboard()) {
+        cb->setText(m_activeSelection.text);
+        return true;
+    }
+    return false;
+}
+
 void PdfViewport::mousePressEvent(QMouseEvent* event) {
+    // Right-click on selected text opens the floating Copy / Markup / Remove popup
+    if (event->button() == Qt::RightButton && !m_activeSelection.quadRects.isEmpty()) {
+        showSelectionMenu(viewport()->mapToGlobal(event->pos() + QPoint(8, 10)));
+        event->accept();
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton && m_annotTool == AnnotationTool::Eraser) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+        for (const auto& item : m_pageItems) {
+            if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) continue;
+            const double baseFactor = item.zoom * (96.0 / 72.0);
+            const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+            const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                                pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+            m_erasing = true;
+            m_drawPageIndex = item.pageIndex;
+            eraseAtPdfPoint(item.pageIndex, pdfPt);
+            event->accept();
+            return;
+        }
+    }
+
+    if (event->button() == Qt::LeftButton) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+
+        // First: allow moving an existing StickyNote / FreeText WITHOUT switching mode!
+        if ((m_annotTool == AnnotationTool::None ||
+             m_annotTool == AnnotationTool::FreeText ||
+             m_annotTool == AnnotationTool::StickyNote) &&
+            !m_pendingAnnotations.isEmpty()) {
+            for (const auto& item : m_pageItems) {
+                if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) {
+                    continue;
+                }
+                const double baseFactor = item.zoom * (96.0 / 72.0);
+                const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+                const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                                    pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+                for (int i = static_cast<int>(m_pendingAnnotations.size()) - 1; i >= 0; --i) {
+                    const auto& a = m_pendingAnnotations[i];
+                    if (a.pageIndex == item.pageIndex &&
+                        (a.type == AnnotationType::StickyNote || a.type == AnnotationType::FreeText) &&
+                        a.rect.adjusted(-4, -4, 4, 4).contains(pdfPt)) {
+                        m_draggingAnnot = true;
+                        m_dragAnnotIndex = i;
+                        m_dragOrigRect = a.rect;
+                        m_dragStartPdfOffset = pdfPt - a.rect.topLeft();
+                        viewport()->setCursor(Qt::SizeAllCursor);
+                        event->accept();
+                        return;
+                    }
+                }
+                break;
+            }
+        }
+
+        const bool isTextMarkupTool = (m_annotTool == AnnotationTool::None ||
+                                       m_annotTool == AnnotationTool::Highlight ||
+                                       m_annotTool == AnnotationTool::Underline ||
+                                       m_annotTool == AnnotationTool::Strikethrough);
+
+        // Try real PDFium text selection first (PDFgear-style crisp I-beam selection!)
+        if (isTextMarkupTool && m_doc.docId != 0) {
+            for (const auto& item : m_pageItems) {
+                if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) {
+                    continue;
+                }
+                const double baseFactor = item.zoom * (96.0 / 72.0);
+                const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+                const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                                    pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+                const int charIdx = m_docManager->renderEngine()->charIndexAtPos(
+                    m_doc.docId, item.pageIndex, pdfPt, 8.0);
+                if (charIdx >= 0) {
+                    m_selectingText = true;
+                    m_selPageIndex = item.pageIndex;
+                    m_selAnchorChar = charIdx;
+                    m_activeSelection = TextSelectionInfo{};
+                    viewport()->update();
+                    event->accept();
+                    return;
+                }
+                break;
+            }
+        }
+
+        // Clear any old text selection when clicking outside text
+        if (!m_activeSelection.quadRects.isEmpty()) {
+            m_activeSelection = TextSelectionInfo{};
+            viewport()->update();
+        }
+    }
+
+    if (event->button() == Qt::LeftButton && m_annotTool != AnnotationTool::None) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+        for (const auto& item : m_pageItems) {
+            if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) {
+                continue;
+            }
+            const double baseFactor = item.zoom * (96.0 / 72.0);
+            const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+            const double pdfX = (contentPos.x() - item.rect.left()) / baseFactor;
+            const double pdfY = pageH - ((contentPos.y() - item.rect.top()) / baseFactor);
+            const QPointF pdfPt(pdfX, pdfY);
+
+            if (m_annotTool == AnnotationTool::StickyNote) {
+                bool ok = false;
+                const QString text = QInputDialog::getMultiLineText(
+                    this, "Add Sticky Note", "Note text:", QString(), &ok);
+                if (ok && !text.trimmed().isEmpty()) {
+                    PdfAnnotation ann;
+                    ann.id = QString("pdfstudio_%1").arg(QUuid::createUuid().toString(QUuid::Id128).left(12));
+                    ann.pageIndex = item.pageIndex;
+                    ann.type = AnnotationType::StickyNote;
+                    ann.rect = QRectF(pdfPt.x(), std::max(0.0, pdfPt.y() - 22.0), 22.0, 22.0);
+                    ann.color = m_annotColor.isValid() ? m_annotColor : QColor("#FBBF24");
+                    ann.opacity = 1.0;
+                    ann.contents = text.trimmed();
+                    emit annotationCreated(ann);
+                }
+                event->accept();
+                return;
+            }
+            if (m_annotTool == AnnotationTool::FreeText) {
+                const ThemePalette p = ThemeService::paletteFor(m_theme);
+                QDialog dlg(this);
+                dlg.setWindowTitle("Add Text Box");
+                dlg.setMinimumWidth(360);
+                dlg.setStyleSheet(QString("QDialog { background: %1; }").arg(p.surfaceBg.name()));
+                auto* dl = new QVBoxLayout(&dlg);
+                dl->setContentsMargins(16, 14, 16, 14);
+                dl->setSpacing(10);
+
+                // Style bar: size, B, I, U, align, color
+                auto* bar = new QHBoxLayout();
+                bar->setSpacing(6);
+                auto* sizeSpin = new QSpinBox(&dlg);
+                sizeSpin->setRange(8, 48);
+                sizeSpin->setValue(12);
+                sizeSpin->setSuffix(" pt");
+                sizeSpin->setFixedWidth(74);
+                bar->addWidget(sizeSpin);
+
+                auto makeToggle = [&](const QString& txt, const QString& tip) {
+                    auto* b = new QPushButton(txt, &dlg);
+                    b->setObjectName("IconButton");
+                    b->setCheckable(true);
+                    b->setFixedSize(28, 28);
+                    b->setToolTip(tip);
+                    b->setCursor(Qt::PointingHandCursor);
+                    return b;
+                };
+                auto* boldBtn = makeToggle("B", "Bold");
+                boldBtn->setStyleSheet("font-weight: 700;");
+                auto* italicBtn = makeToggle("I", "Italic");
+                italicBtn->setStyleSheet("font-style: italic;");
+                auto* ulBtn = makeToggle("U", "Underline");
+                ulBtn->setStyleSheet("text-decoration: underline;");
+                bar->addWidget(boldBtn);
+                bar->addWidget(italicBtn);
+                bar->addWidget(ulBtn);
+
+                auto* alignL = makeToggle("L", "Align Left");
+                auto* alignC = makeToggle("C", "Align Center");
+                auto* alignR = makeToggle("R", "Align Right");
+                alignL->setChecked(true);
+                connect(alignL, &QPushButton::clicked, &dlg, [&] { alignL->setChecked(true); alignC->setChecked(false); alignR->setChecked(false); });
+                connect(alignC, &QPushButton::clicked, &dlg, [&] { alignL->setChecked(false); alignC->setChecked(true); alignR->setChecked(false); });
+                connect(alignR, &QPushButton::clicked, &dlg, [&] { alignL->setChecked(false); alignC->setChecked(false); alignR->setChecked(true); });
+                bar->addWidget(alignL);
+                bar->addWidget(alignC);
+                bar->addWidget(alignR);
+
+                QColor chosenColor = (m_annotColor == QColor("#FFE066")) ? QColor("#111827") : m_annotColor;
+                auto* colBtn = new QPushButton(&dlg);
+                colBtn->setFixedSize(24, 24);
+                colBtn->setCursor(Qt::PointingHandCursor);
+                colBtn->setToolTip("Text color");
+                auto refreshCol = [&] {
+                    colBtn->setStyleSheet(QString("QPushButton { background: %1; border-radius: 12px; border: 1.5px solid %2; }")
+                                              .arg(chosenColor.name(), p.border.name()));
+                };
+                refreshCol();
+                connect(colBtn, &QPushButton::clicked, &dlg, [&] {
+                    const QColor c = QColorDialog::getColor(chosenColor, &dlg, "Text Color");
+                    if (c.isValid()) { chosenColor = c; refreshCol(); }
+                });
+                bar->addStretch(1);
+                bar->addWidget(colBtn);
+                dl->addLayout(bar);
+
+                auto* editor = new QPlainTextEdit(&dlg);
+                editor->setPlaceholderText("Type text…");
+                editor->setMinimumHeight(88);
+                dl->addWidget(editor);
+
+                auto* btnRow = new QHBoxLayout();
+                btnRow->addStretch(1);
+                auto* cancelBtn = new QPushButton("Cancel", &dlg);
+                cancelBtn->setObjectName("SecondaryButton");
+                auto* okBtn = new QPushButton("Add Text", &dlg);
+                okBtn->setObjectName("PrimaryButton");
+                okBtn->setDefault(true);
+                btnRow->addWidget(cancelBtn);
+                btnRow->addWidget(okBtn);
+                dl->addLayout(btnRow);
+                connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+                connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+                editor->setFocus();
+
+                if (dlg.exec() == QDialog::Accepted && !editor->toPlainText().trimmed().isEmpty()) {
+                    const QString trimmed = editor->toPlainText().trimmed();
+                    const double fs = sizeSpin->value();
+                    QFont f;
+                    f.setPointSizeF(fs);
+                    f.setBold(boldBtn->isChecked());
+                    f.setItalic(italicBtn->isChecked());
+                    f.setUnderline(ulBtn->isChecked());
+                    const QFontMetricsF fm(f);
+                    const QStringList lines = trimmed.split('\n');
+                    double maxLineW = 40.0;
+                    for (const QString& ln : lines) {
+                        maxLineW = std::max(maxLineW, fm.horizontalAdvance(ln));
+                    }
+                    const double pageW = m_doc.pageSizesPts[item.pageIndex].width();
+                    const double boxW = std::min(pageW - 12.0, maxLineW + 14.0);
+                    const double boxH = std::max(fs + 10.0, lines.size() * (fm.height() + 2.0) + 6.0);
+                    const double x = std::clamp(pdfPt.x(), 4.0, std::max(4.0, pageW - boxW - 4.0));
+
+                    PdfAnnotation ann;
+                    ann.id = QString("pdfstudio_%1").arg(QUuid::createUuid().toString(QUuid::Id128).left(12));
+                    ann.pageIndex = item.pageIndex;
+                    ann.type = AnnotationType::FreeText;
+                    ann.rect = QRectF(x, std::max(0.0, pdfPt.y() - boxH), boxW, boxH);
+                    ann.color = chosenColor;
+                    ann.fontSize = fs;
+                    ann.bold = boldBtn->isChecked();
+                    ann.italic = italicBtn->isChecked();
+                    ann.underline = ulBtn->isChecked();
+                    ann.textAlign = alignC->isChecked() ? 1 : (alignR->isChecked() ? 2 : 0);
+                    ann.opacity = 1.0;
+                    ann.contents = trimmed;
+                    emit annotationCreated(ann);
+                }
+                event->accept();
+                return;
+            }
+
+            m_drawingAnnot = true;
+            m_drawPageIndex = item.pageIndex;
+            m_drawStartPdf = pdfPt;
+            m_drawCurPdf = pdfPt;
+            m_drawInkPts = {pdfPt};
+            event->accept();
+            return;
+        }
+    }
+
     const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
                             verticalScrollBar()->maximum() > 0;
     if (event->button() == Qt::LeftButton && scrollable) {
@@ -540,6 +1252,93 @@ void PdfViewport::mousePressEvent(QMouseEvent* event) {
 }
 
 void PdfViewport::mouseMoveEvent(QMouseEvent* event) {
+    if (m_erasing) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+        for (const auto& item : m_pageItems) {
+            if (item.pageIndex != m_drawPageIndex || item.pageIndex >= m_doc.pageSizesPts.size()) continue;
+            const double baseFactor = item.zoom * (96.0 / 72.0);
+            const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+            const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                                pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+            eraseAtPdfPoint(item.pageIndex, pdfPt);
+            event->accept();
+            return;
+        }
+    }
+
+    if (m_draggingAnnot && m_dragAnnotIndex >= 0 && m_dragAnnotIndex < m_pendingAnnotations.size()) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+        auto& ann = m_pendingAnnotations[m_dragAnnotIndex];
+        for (const auto& item : m_pageItems) {
+            if (item.pageIndex != ann.pageIndex || item.pageIndex >= m_doc.pageSizesPts.size()) {
+                continue;
+            }
+            const double baseFactor = item.zoom * (96.0 / 72.0);
+            const QSizeF sz = m_doc.pageSizesPts[item.pageIndex];
+            const double pdfX = (contentPos.x() - item.rect.left()) / baseFactor;
+            const double pdfY = sz.height() - ((contentPos.y() - item.rect.top()) / baseFactor);
+            const double newX = std::clamp(pdfX - m_dragStartPdfOffset.x(), 0.0, std::max(0.0, sz.width() - ann.rect.width()));
+            const double newY = std::clamp(pdfY - m_dragStartPdfOffset.y(), 0.0, std::max(0.0, sz.height() - ann.rect.height()));
+            ann.rect.moveTo(newX, newY);
+            viewport()->update();
+            event->accept();
+            return;
+        }
+    }
+
+    if (m_selectingText && m_doc.docId != 0) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+        for (const auto& item : m_pageItems) {
+            if (item.pageIndex != m_selPageIndex || item.pageIndex >= m_doc.pageSizesPts.size()) {
+                continue;
+            }
+            const double baseFactor = item.zoom * (96.0 / 72.0);
+            const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+            const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                                pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+            const int curIdx = m_docManager->renderEngine()->charIndexAtPos(
+                m_doc.docId, item.pageIndex, pdfPt, 14.0);
+            if (curIdx >= 0) {
+                m_activeSelection = m_docManager->renderEngine()->getTextSelection(
+                    m_doc.docId, item.pageIndex, m_selAnchorChar, curIdx);
+                viewport()->update();
+            }
+            event->accept();
+            return;
+        }
+    }
+
+    if (m_drawingAnnot) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+        for (const auto& item : m_pageItems) {
+            if (item.pageIndex != m_drawPageIndex || item.pageIndex >= m_doc.pageSizesPts.size()) {
+                continue;
+            }
+            const double baseFactor = item.zoom * (96.0 / 72.0);
+            const QSizeF sz = m_doc.pageSizesPts[item.pageIndex];
+            const double pdfX = std::clamp((contentPos.x() - item.rect.left()) / baseFactor, 0.0, sz.width());
+            const double pdfY = std::clamp(sz.height() - ((contentPos.y() - item.rect.top()) / baseFactor), 0.0, sz.height());
+            m_drawCurPdf = QPointF(pdfX, pdfY);
+            if (m_annotTool == AnnotationTool::Ink) {
+                if (m_drawInkPts.isEmpty() ||
+                    QLineF(m_drawInkPts.last(), m_drawCurPdf).length() >= 1.8) {
+                    m_drawInkPts.append(m_drawCurPdf);
+                }
+            }
+            viewport()->update();
+            event->accept();
+            return;
+        }
+    }
+
     if (m_panning) {
         const QPoint cur = event->globalPosition().toPoint();
         const QPoint delta = cur - m_lastPanPos;
@@ -549,10 +1348,190 @@ void PdfViewport::mouseMoveEvent(QMouseEvent* event) {
         event->accept();
         return;
     }
+
+    // Dynamic hover cursor: move cursor over StickyNote/FreeText (+ note tooltip), I-beam over text
+    if (m_annotTool == AnnotationTool::None && m_doc.docId != 0 && event->buttons() == Qt::NoButton) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+        bool overMovable = false;
+        bool overText = false;
+        for (const auto& item : m_pageItems) {
+            if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) {
+                continue;
+            }
+            const double baseFactor = item.zoom * (96.0 / 72.0);
+            const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+            const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                                pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+
+            for (int i = static_cast<int>(m_pendingAnnotations.size()) - 1; i >= 0; --i) {
+                const auto& a = m_pendingAnnotations[i];
+                if (a.pageIndex == item.pageIndex &&
+                    (a.type == AnnotationType::StickyNote || a.type == AnnotationType::FreeText) &&
+                    a.rect.adjusted(-4, -4, 4, 4).contains(pdfPt)) {
+                    overMovable = true;
+                    if (a.type == AnnotationType::StickyNote && !a.contents.isEmpty()) {
+                        QToolTip::showText(event->globalPosition().toPoint(), a.contents, viewport());
+                    }
+                    break;
+                }
+            }
+            if (!overMovable) {
+                QToolTip::hideText();
+                overText = m_docManager->renderEngine()->charIndexAtPos(
+                               m_doc.docId, item.pageIndex, pdfPt, 5.0) >= 0;
+            }
+            break;
+        }
+        if (overMovable) {
+            viewport()->setCursor(Qt::SizeAllCursor);
+        } else if (overText) {
+            viewport()->setCursor(Qt::IBeamCursor);
+        } else {
+            const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
+                                    verticalScrollBar()->maximum() > 0;
+            viewport()->setCursor(scrollable ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        }
+    }
+
     QAbstractScrollArea::mouseMoveEvent(event);
 }
 
 void PdfViewport::mouseReleaseEvent(QMouseEvent* event) {
+    if (event->button() == Qt::LeftButton && m_erasing) {
+        m_erasing = false;
+        event->accept();
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton && m_draggingAnnot) {
+        m_draggingAnnot = false;
+        if (m_dragAnnotIndex >= 0 && m_dragAnnotIndex < m_pendingAnnotations.size()) {
+            const auto updated = m_pendingAnnotations[m_dragAnnotIndex];
+            if (updated.rect != m_dragOrigRect) {
+                emit annotationUpdated(updated);
+            }
+        }
+        m_dragAnnotIndex = -1;
+        setAnnotationTool(m_annotTool);
+        event->accept();
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton && m_selectingText) {
+        m_selectingText = false;
+        if (!m_activeSelection.quadRects.isEmpty() && m_activeSelection.charCount >= 1) {
+            auto makeMarkupFromSelection = [this](AnnotationType type, const QColor& col) {
+                PdfAnnotation ann;
+                ann.id = QString("pdfstudio_%1").arg(QUuid::createUuid().toString(QUuid::Id128).left(12));
+                ann.pageIndex = m_activeSelection.pageIndex;
+                ann.type = type;
+                ann.quadRects = m_activeSelection.quadRects;
+                ann.color = col;
+                ann.borderWidth = 1.6;
+                ann.opacity = (type == AnnotationType::Highlight) ? 0.50 : 1.0;
+                ann.contents = m_activeSelection.text.simplified().left(80);
+                emit annotationCreated(ann);
+            };
+
+            if (m_annotTool == AnnotationTool::Highlight) {
+                makeMarkupFromSelection(AnnotationType::Highlight, m_annotColor);
+                m_activeSelection = TextSelectionInfo{};
+                viewport()->update();
+            } else if (m_annotTool == AnnotationTool::Underline) {
+                makeMarkupFromSelection(AnnotationType::Underline, m_annotColor);
+                m_activeSelection = TextSelectionInfo{};
+                viewport()->update();
+            } else if (m_annotTool == AnnotationTool::Strikethrough) {
+                makeMarkupFromSelection(AnnotationType::Strikethrough, m_annotColor);
+                m_activeSelection = TextSelectionInfo{};
+                viewport()->update();
+            } else {
+                showSelectionMenu(viewport()->mapToGlobal(event->pos() + QPoint(8, 10)));
+            }
+        }
+        event->accept();
+        return;
+    }
+
+    if (event->button() == Qt::LeftButton && m_drawingAnnot) {
+        m_drawingAnnot = false;
+        const QRectF dragRect = QRectF(m_drawStartPdf, m_drawCurPdf).normalized();
+        PdfAnnotation ann;
+        ann.id = QString("pdfstudio_%1").arg(QUuid::createUuid().toString(QUuid::Id128).left(12));
+        ann.pageIndex = m_drawPageIndex;
+        ann.color = m_annotColor;
+        ann.borderWidth = m_annotStrokeWidth;
+        ann.opacity = (m_annotTool == AnnotationTool::Highlight) ? 0.38 : 1.0;
+
+        bool valid = false;
+        switch (m_annotTool) {
+        case AnnotationTool::Highlight:
+            ann.type = AnnotationType::Highlight;
+            if (dragRect.width() > 3.0 && dragRect.height() > 2.0) {
+                ann.quadRects = {dragRect};
+                ann.rect = dragRect;
+                valid = true;
+            }
+            break;
+        case AnnotationTool::Underline:
+            ann.type = AnnotationType::Underline;
+            if (dragRect.width() > 3.0) {
+                ann.quadRects = {QRectF(dragRect.left(), dragRect.top(), dragRect.width(), std::max(2.0, dragRect.height()))};
+                ann.rect = ann.quadRects.first();
+                valid = true;
+            }
+            break;
+        case AnnotationTool::Strikethrough:
+            ann.type = AnnotationType::Strikethrough;
+            if (dragRect.width() > 3.0) {
+                ann.quadRects = {QRectF(dragRect.left(), dragRect.top(), dragRect.width(), std::max(2.0, dragRect.height()))};
+                ann.rect = ann.quadRects.first();
+                valid = true;
+            }
+            break;
+        case AnnotationTool::Rectangle:
+            ann.type = AnnotationType::Rectangle;
+            if (dragRect.width() > 3.0 && dragRect.height() > 3.0) {
+                ann.rect = dragRect;
+                valid = true;
+            }
+            break;
+        case AnnotationTool::Ellipse:
+            ann.type = AnnotationType::Ellipse;
+            if (dragRect.width() > 3.0 && dragRect.height() > 3.0) {
+                ann.rect = dragRect;
+                valid = true;
+            }
+            break;
+        case AnnotationTool::Line:
+            ann.type = AnnotationType::Line;
+            if (QLineF(m_drawStartPdf, m_drawCurPdf).length() > 3.0) {
+                ann.lineStart = m_drawStartPdf;
+                ann.lineEnd = m_drawCurPdf;
+                valid = true;
+            }
+            break;
+        case AnnotationTool::Ink:
+            ann.type = AnnotationType::Ink;
+            if (m_drawInkPts.size() >= 2) {
+                ann.inkPaths = {m_drawInkPts};
+                valid = true;
+            }
+            break;
+        default:
+            break;
+        }
+        m_drawInkPts.clear();
+        if (valid) {
+            emit annotationCreated(ann);
+        }
+        viewport()->update();
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::LeftButton && m_panning) {
         m_panning = false;
         const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
@@ -562,6 +1541,220 @@ void PdfViewport::mouseReleaseEvent(QMouseEvent* event) {
         return;
     }
     QAbstractScrollArea::mouseReleaseEvent(event);
+}
+
+void PdfViewport::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (event->button() != Qt::LeftButton || m_doc.docId == 0) {
+        QAbstractScrollArea::mouseDoubleClickEvent(event);
+        return;
+    }
+
+    const int sx = horizontalScrollBar()->value();
+    const int sy = verticalScrollBar()->value();
+    const QPointF contentPos = event->position() + QPointF(sx, sy);
+
+    for (const auto& item : m_pageItems) {
+        if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) {
+            continue;
+        }
+        const double baseFactor = item.zoom * (96.0 / 72.0);
+        const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+        const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                            pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+
+        // 1. Double-clicking a StickyNote or FreeText edits its text & style in-place!
+        for (int i = static_cast<int>(m_pendingAnnotations.size()) - 1; i >= 0; --i) {
+            auto a = m_pendingAnnotations[i];
+            if (a.pageIndex == item.pageIndex &&
+                (a.type == AnnotationType::StickyNote || a.type == AnnotationType::FreeText) &&
+                a.rect.adjusted(-4, -4, 4, 4).contains(pdfPt)) {
+                if (a.type == AnnotationType::StickyNote) {
+                    bool ok = false;
+                    const QString updatedText = QInputDialog::getMultiLineText(
+                        this, "Edit Sticky Note", "Text:", a.contents, &ok);
+                    if (ok) {
+                        const QString trimmed = updatedText.trimmed();
+                        if (trimmed.isEmpty()) {
+                            const QString id = a.id;
+                            m_pendingAnnotations.removeAt(i);
+                            emit deleteAnnotationRequested(id);
+                            viewport()->update();
+                        } else {
+                            a.contents = trimmed;
+                            m_pendingAnnotations[i] = a;
+                            emit annotationUpdated(a);
+                            viewport()->update();
+                        }
+                    }
+                } else {
+                    const ThemePalette p = ThemeService::paletteFor(m_theme);
+                    QDialog dlg(this);
+                    dlg.setWindowTitle("Edit Text Box");
+                    dlg.setMinimumWidth(360);
+                    dlg.setStyleSheet(QString("QDialog { background: %1; }").arg(p.surfaceBg.name()));
+                    auto* dl = new QVBoxLayout(&dlg);
+                    dl->setContentsMargins(16, 14, 16, 14);
+                    dl->setSpacing(10);
+
+                    auto* bar = new QHBoxLayout();
+                    bar->setSpacing(6);
+                    auto* sizeSpin = new QSpinBox(&dlg);
+                    sizeSpin->setRange(8, 48);
+                    sizeSpin->setValue(qRound(a.fontSize));
+                    sizeSpin->setSuffix(" pt");
+                    sizeSpin->setFixedWidth(74);
+                    bar->addWidget(sizeSpin);
+
+                    auto makeToggle = [&](const QString& txt, const QString& tip, bool checked) {
+                        auto* b = new QPushButton(txt, &dlg);
+                        b->setObjectName("IconButton");
+                        b->setCheckable(true);
+                        b->setChecked(checked);
+                        b->setFixedSize(28, 28);
+                        b->setToolTip(tip);
+                        b->setCursor(Qt::PointingHandCursor);
+                        return b;
+                    };
+                    auto* boldBtn = makeToggle("B", "Bold", a.bold);
+                    boldBtn->setStyleSheet("font-weight: 700;");
+                    auto* italicBtn = makeToggle("I", "Italic", a.italic);
+                    italicBtn->setStyleSheet("font-style: italic;");
+                    auto* ulBtn = makeToggle("U", "Underline", a.underline);
+                    ulBtn->setStyleSheet("text-decoration: underline;");
+                    bar->addWidget(boldBtn);
+                    bar->addWidget(italicBtn);
+                    bar->addWidget(ulBtn);
+
+                    auto* alignL = makeToggle("L", "Align Left", a.textAlign == 0);
+                    auto* alignC = makeToggle("C", "Align Center", a.textAlign == 1);
+                    auto* alignR = makeToggle("R", "Align Right", a.textAlign == 2);
+                    connect(alignL, &QPushButton::clicked, &dlg, [&] { alignL->setChecked(true); alignC->setChecked(false); alignR->setChecked(false); });
+                    connect(alignC, &QPushButton::clicked, &dlg, [&] { alignL->setChecked(false); alignC->setChecked(true); alignR->setChecked(false); });
+                    connect(alignR, &QPushButton::clicked, &dlg, [&] { alignL->setChecked(false); alignC->setChecked(false); alignR->setChecked(true); });
+                    bar->addWidget(alignL);
+                    bar->addWidget(alignC);
+                    bar->addWidget(alignR);
+
+                    QColor chosenColor = a.color;
+                    auto* colBtn = new QPushButton(&dlg);
+                    colBtn->setFixedSize(24, 24);
+                    colBtn->setCursor(Qt::PointingHandCursor);
+                    colBtn->setToolTip("Text color");
+                    auto refreshCol = [&] {
+                        colBtn->setStyleSheet(QString("QPushButton { background: %1; border-radius: 12px; border: 1.5px solid %2; }")
+                                                  .arg(chosenColor.name(), p.border.name()));
+                    };
+                    refreshCol();
+                    connect(colBtn, &QPushButton::clicked, &dlg, [&] {
+                        const QColor c = QColorDialog::getColor(chosenColor, &dlg, "Text Color");
+                        if (c.isValid()) { chosenColor = c; refreshCol(); }
+                    });
+                    bar->addStretch(1);
+                    bar->addWidget(colBtn);
+                    dl->addLayout(bar);
+
+                    auto* editor = new QPlainTextEdit(&dlg);
+                    editor->setPlainText(a.contents);
+                    editor->setMinimumHeight(88);
+                    dl->addWidget(editor);
+
+                    auto* btnRow = new QHBoxLayout();
+                    auto* delBtn = new QPushButton("Delete", &dlg);
+                    delBtn->setStyleSheet("QPushButton { background: transparent; color: #DC2626; border: 1px solid rgba(220,38,38,0.45); border-radius: 7px; padding: 5px 12px; font-weight: 600; }"
+                                          "QPushButton:hover { background: rgba(220,38,38,0.14); }");
+                    delBtn->setCursor(Qt::PointingHandCursor);
+                    btnRow->addWidget(delBtn);
+                    btnRow->addStretch(1);
+                    auto* cancelBtn = new QPushButton("Cancel", &dlg);
+                    cancelBtn->setObjectName("SecondaryButton");
+                    auto* okBtn = new QPushButton("Save", &dlg);
+                    okBtn->setObjectName("PrimaryButton");
+                    okBtn->setDefault(true);
+                    btnRow->addWidget(cancelBtn);
+                    btnRow->addWidget(okBtn);
+                    dl->addLayout(btnRow);
+                    bool deleteRequested = false;
+                    connect(delBtn, &QPushButton::clicked, &dlg, [&] { deleteRequested = true; dlg.reject(); });
+                    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+                    connect(okBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
+                    editor->setFocus();
+
+                    const int dlgCode = dlg.exec();
+                    if (deleteRequested || (dlgCode == QDialog::Accepted && editor->toPlainText().trimmed().isEmpty())) {
+                        const QString id = a.id;
+                        m_pendingAnnotations.removeAt(i);
+                        emit deleteAnnotationRequested(id);
+                        viewport()->update();
+                    } else if (dlgCode == QDialog::Accepted) {
+                        const QString trimmed = editor->toPlainText().trimmed();
+                        const double fs = sizeSpin->value();
+                        QFont f;
+                        f.setPointSizeF(fs);
+                        f.setBold(boldBtn->isChecked());
+                        f.setItalic(italicBtn->isChecked());
+                        f.setUnderline(ulBtn->isChecked());
+                        const QFontMetricsF fm(f);
+                        const QStringList lines = trimmed.split('\n');
+                        double maxLineW = 40.0;
+                        for (const QString& ln : lines) {
+                            maxLineW = std::max(maxLineW, fm.horizontalAdvance(ln));
+                        }
+                        const double pageW = m_doc.pageSizesPts[item.pageIndex].width();
+                        const double boxW = std::min(pageW - 12.0, maxLineW + 14.0);
+                        const double boxH = std::max(fs + 10.0, lines.size() * (fm.height() + 2.0) + 6.0);
+                        const double x = std::clamp(a.rect.left(), 4.0, std::max(4.0, pageW - boxW - 4.0));
+                        a.rect = QRectF(x, a.rect.top(), boxW, boxH);
+                        a.contents = trimmed;
+                        a.color = chosenColor;
+                        a.fontSize = fs;
+                        a.bold = boldBtn->isChecked();
+                        a.italic = italicBtn->isChecked();
+                        a.underline = ulBtn->isChecked();
+                        a.textAlign = alignC->isChecked() ? 1 : (alignR->isChecked() ? 2 : 0);
+                        m_pendingAnnotations[i] = a;
+                        emit annotationUpdated(a);
+                        viewport()->update();
+                    }
+                }
+                event->accept();
+                return;
+            }
+        }
+
+        // 2. Double-clicking a word selects the entire word & opens floating menu!
+        if (m_annotTool == AnnotationTool::None ||
+            m_annotTool == AnnotationTool::Highlight ||
+            m_annotTool == AnnotationTool::Underline ||
+            m_annotTool == AnnotationTool::Strikethrough) {
+            const int charIdx = m_docManager->renderEngine()->charIndexAtPos(
+                m_doc.docId, item.pageIndex, pdfPt, 8.0);
+            if (charIdx >= 0) {
+                const auto textRes = m_docManager->renderEngine()->extractPageText(m_doc.docId, item.pageIndex);
+                if (textRes.isOk() && !textRes.value().isEmpty()) {
+                    const QString& pageText = textRes.value();
+                    auto isWordChar = [](QChar ch) {
+                        return ch.isLetterOrNumber() || ch == '_' || ch == '-' || ch == '\'';
+                    };
+                    const int len = static_cast<int>(pageText.size());
+                    if (charIdx < len) {
+                        int ws = charIdx;
+                        int we = charIdx;
+                        while (ws > 0 && isWordChar(pageText[ws - 1])) --ws;
+                        while (we + 1 < len && isWordChar(pageText[we + 1])) ++we;
+                        m_activeSelection = m_docManager->renderEngine()->getTextSelection(
+                            m_doc.docId, item.pageIndex, ws, we);
+                        viewport()->update();
+                        showSelectionMenu(viewport()->mapToGlobal(event->pos() + QPoint(8, 10)));
+                        event->accept();
+                        return;
+                    }
+                }
+            }
+        }
+        break;
+    }
+
+    QAbstractScrollArea::mouseDoubleClickEvent(event);
 }
 
 } // namespace pdfstudio

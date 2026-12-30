@@ -154,3 +154,19 @@ Chronological engineering log documenting audits, decisions, milestones, and tes
   - **UX & Security Polish:** Shared modern `PasswordDialog` (inline error feedback, Show password toggle), modern rounded `ToastBanner`, RAM-only session password cache + clean `%TEMP%/ps_<id>/<filename>` unlock copies with automatic re-encrypted save-back to the original file and exit cleanup, scoped transparent `QComboBox` popup host (`#ComboPopupHost`, `SH_ComboBox_Popup = 0`, `4 px` top gap), responsive scrollable `ToolsHubWidget`, live search + Clear confirmation in `HomeWidget`, high-resolution `PagePreviewDialog` lightbox, and click-and-drag panning in `PdfViewport`.
   - **Release `v2.1.0`:** Bumped version across `CMakeLists.txt`, `src/main.cpp`, `assets/app.rc`, `installer/installer.iss`, `SidebarWidget`, `SettingsWidget`, and docs; **23 / 23 GoogleTest passed**; refreshed `out/PdfStudio-win64-portable.zip`.
   - **Next:** **Stage 3 — Reading & Annotation** (awaiting approval).
+
+---
+
+## Stage 3 — Reading & Annotation (`v2.2.0`)
+- **Phase 1 — Bookmarks / TOC & Native Printing:**
+  - Added `TocItem` + `PdfiumEngine::getTableOfContents()` (with recursion depth cap `16` and cycle guard) and async `DocumentManager::getTableOfContentsAsync()`.
+  - Built resizable `Pages` | `Outline` | `Notes` left panel (`195–480 px`) with rounded hover/selection pills.
+  - Built custom theme-aware `PrintDialog` defaulting to `Microsoft Print to PDF`, exposing `All Pages`, `Current Page`, `Custom Range`, `Orientation` (fixed `setPageSize` / `setPageOrientation` order), and `Copies` (repeated for virtual PDF drivers). Added temp-file spooling + `printer.abort()` so cancelling never leaves 0-byte or half-printed PDFs behind.
+  - Added browser-style mouse side-button (`Back` / `Forward`) history across views, PDF tabs, and tools (< 4 KB RAM).
+- **Phase 2 — ISO 32000-1 Annotation Engine:**
+  - Added `PdfAnnotationEngine` (`readAnnotations` / `saveAnnotations`) supporting all 9 annotation subtypes (`/Highlight`, `/Underline`, `/StrikeOut`, `/Text`, `/FreeText`, `/Ink`, `/Square`, `/Circle`, `/Line`) with `/AP /N` Form XObject appearance streams (preserving `/Link` and `/Widget` entries) and atomic replacement.
+- **Phase 3 — Interactive Annotations UI & Polish:**
+  - Added collapsible `AnnotationToolbar`, `AnnotationsPanel` (`Notes` tab with clickable color-dot recoloring & inline delete), real PDFium `I-beam` text selection, double-click word select, right-click & drag-release translucent rounded floating popup (`Copy`, `Highlight`, `Underline`, `Strikethrough` with clickable color dots, `Remove Markup`), `Multiply` blending, underline baseline breathing gap, custom pencil & eraser cursors, Chrome-style `FreeText` styling (`size`, `B`, `I`, `U`, `L/C/R`, color, `Delete`), mode-free drag-to-move, `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` / `Ctrl+C` shortcuts, and bottom-right `OutputPopup` (`Show in Folder`, `Open`, `"Don't show this message again"` synced with Settings).
+- **Verification:**
+  - **28 / 28** GoogleTest unit tests passing (`Release` x64, 0 errors, 0 warnings).
+  - Bumped version to `2.2.0` and rebuilt `out\PdfStudio-win64-portable.zip`.
