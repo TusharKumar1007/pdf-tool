@@ -5,6 +5,24 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 > **Version:** `v2.2.0` (Windows 10 1809+ / Windows 11 x64)  
 > **Privacy:** 100% offline processing — no uploads, no telemetry, no accounts.
 
+![PDF Studio Reader & Annotations](docs/screenshots/reader-annotations.jpg)
+
+---
+
+## Screenshots
+
+| Outline (Bookmarks) & Dark Mode | PDF Tools Hub |
+| :---: | :---: |
+| ![Outline and Dark Mode](docs/screenshots/reader-outline.png) | ![PDF Tools Hub](docs/screenshots/tools-hub.png) |
+
+| Page Organizer | Print Dialog |
+| :---: | :---: |
+| ![Page Organizer](docs/screenshots/page-organizer.jpg) | ![Fluent Print Dialog](docs/screenshots/print-dialog.jpg) |
+
+| Eye Comfort Reading Mode |
+| :---: |
+| ![Eye Comfort Mode](docs/screenshots/eye-comfort-mode.jpg) |
+
 ---
 
 ## Features
