@@ -26,6 +26,24 @@ New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 # Copy runtime executable, DLLs, and Qt plugin directories
 Copy-Item (Join-Path $BuildDir "PdfStudio.exe") $StageDir -Force
 Copy-Item (Join-Path $BuildDir "*.dll") $StageDir -Force
+
+# Bundle app-local x86 VC++ Redistributable CRT DLLs (msvcp140.dll, msvcp140_1.dll,
+# vcruntime140.dll, concrt140.dll, etc.) so clean Windows 8.1 / 10 32-bit PCs launch
+# without requiring a separate VC++ Redistributable install.
+$vsRedistRoot = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Redist\MSVC"
+if (Test-Path $vsRedistRoot) {
+    $crtDir = Get-ChildItem $vsRedistRoot -Directory | Sort-Object Name -Descending |
+        ForEach-Object { Join-Path $_.FullName "x86\Microsoft.VC143.CRT" } |
+        Where-Object { Test-Path $_ } |
+        Select-Object -First 1
+    if ($crtDir) {
+        Copy-Item (Join-Path $crtDir "*.dll") $StageDir -Force
+        Write-Host "Bundled x86 VC++ CRT DLLs from: $crtDir" -ForegroundColor Cyan
+    } else {
+        Write-Warning "Could not locate x86\Microsoft.VC143.CRT under $vsRedistRoot"
+    }
+}
+
 foreach ($sub in @("platforms", "styles", "imageformats", "iconengines", "bearer", "generic")) {
     $src = Join-Path $BuildDir $sub
     if (Test-Path $src) {
