@@ -1,6 +1,7 @@
 #pragma once
 
 #include "modules/compress_pdf/CompressPdfWidget.hpp"
+#include "modules/convert_pdf/ConvertDocumentWidget.hpp"
 #include "modules/image_to_pdf/ImageToPdfWidget.hpp"
 #include "modules/merge_pdf/MergePdfWidget.hpp"
 #include "modules/metadata/MetadataWidget.hpp"
@@ -15,6 +16,7 @@
 
 #include <QGridLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStackedWidget>
@@ -35,7 +37,8 @@ enum class PdfToolId : int {
     RotateCrop = 7,
     Metadata = 8,
     StampPdf = 9,
-    ProtectPdf = 10
+    ProtectPdf = 10,
+    ConvertDocument = 11
 };
 
 class ToolsHubWidget : public QWidget {
@@ -63,11 +66,18 @@ protected:
 signals:
     void currentToolChanged(int toolId);
     void openGeneratedPdfRequested(const QString& pdfPath);
+    void outputFileCreated(const QString& path, const QString& subtitle);
     void notifyRequested(const QString& message, int level);
 
 private:
     QWidget* buildHubPage();
     void reflowHubGrid();
+    void filterTools(const QString& query);
+
+    struct ToolCardEntry {
+        QWidget* card = nullptr;
+        QString searchText; // lowercase title + desc + keywords
+    };
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
@@ -75,7 +85,9 @@ private:
     QStackedWidget* m_stack = nullptr;
     QGridLayout* m_hubGrid = nullptr;
     QScrollArea* m_hubScroll = nullptr;
-    QVector<QWidget*> m_hubCards;
+    QLineEdit* m_searchEdit = nullptr;
+    QLabel* m_noResultsLabel = nullptr;
+    QVector<ToolCardEntry> m_hubCards;
     int m_hubCols = 0;
 
     QLabel* m_imgIcon = nullptr;
@@ -88,6 +100,7 @@ private:
     QLabel* m_metadataIcon = nullptr;
     QLabel* m_stampIcon = nullptr;
     QLabel* m_protectIcon = nullptr;
+    QLabel* m_convertIcon = nullptr;
 
     ImageToPdfWidget* m_imageToPdf = nullptr;
     MergePdfWidget* m_mergePdf = nullptr;
@@ -99,6 +112,7 @@ private:
     MetadataWidget* m_metadata = nullptr;
     StampPdfWidget* m_stampPdf = nullptr;
     ProtectPdfWidget* m_protectPdf = nullptr;
+    ConvertDocumentWidget* m_convertDoc = nullptr;
 };
 
 } // namespace pdfstudio

@@ -6,6 +6,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
@@ -33,6 +34,7 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
     m_metadata = new MetadataWidget(docManager, settings, m_stack);
     m_stampPdf = new StampPdfWidget(docManager, settings, m_stack);
     m_protectPdf = new ProtectPdfWidget(docManager, settings, m_stack);
+    m_convertDoc = new ConvertDocumentWidget(settings, m_stack);
 
     for (QWidget* page : {hubPage,
                           static_cast<QWidget*>(m_imageToPdf),
@@ -44,7 +46,8 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
                           static_cast<QWidget*>(m_rotateCrop),
                           static_cast<QWidget*>(m_metadata),
                           static_cast<QWidget*>(m_stampPdf),
-                          static_cast<QWidget*>(m_protectPdf)}) {
+                          static_cast<QWidget*>(m_protectPdf),
+                          static_cast<QWidget*>(m_convertDoc)}) {
         page->setMinimumSize(0, 0);
         page->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
         m_stack->addWidget(page);
@@ -69,6 +72,9 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
     wireTool(m_metadata);
     wireTool(m_stampPdf);
     wireTool(m_protectPdf);
+    wireTool(m_convertDoc);
+    connect(m_convertDoc, &ConvertDocumentWidget::outputFileCreated,
+            this, &ToolsHubWidget::outputFileCreated);
 
     applyTheme(settings->theme());
 }
@@ -98,11 +104,28 @@ QWidget* ToolsHubWidget::buildHubPage() {
     headerCol->addWidget(subtitle);
     root->addLayout(headerCol);
 
+    // Search bar to instantly find any tool
+    auto* searchRow = new QHBoxLayout();
+    m_searchEdit = new QLineEdit(page);
+    m_searchEdit->setPlaceholderText("Search tools (e.g. convert, word, excel, html, merge, compress, password)...");
+    m_searchEdit->setClearButtonEnabled(true);
+    m_searchEdit->setMinimumHeight(38);
+    m_searchEdit->setMaximumWidth(520);
+    connect(m_searchEdit, &QLineEdit::textChanged, this, &ToolsHubWidget::filterTools);
+    searchRow->addWidget(m_searchEdit, 1);
+    searchRow->addStretch(1);
+    root->addLayout(searchRow);
+
+    m_noResultsLabel = new QLabel("No tools match your search. Try a different keyword.", page);
+    m_noResultsLabel->setObjectName("SecondaryText");
+    m_noResultsLabel->setStyleSheet("padding: 18px 4px; font-size: 13.5px;");
+    m_noResultsLabel->setVisible(false);
+
     m_hubGrid = new QGridLayout();
     m_hubGrid->setSpacing(16);
     m_hubCards.clear();
 
-    auto makeCard = [&](QLabel** iconOut, const QString& heading, const QString& desc, const QString& btnText, PdfToolId toolId) {
+    auto makeCard = [&](QLabel** iconOut, const QString& heading, const QString& desc, const QString& btnText, PdfToolId toolId, const QString& keywords = {}) {
         auto* card = new QFrame(page);
         card->setObjectName("Card");
         card->setMinimumHeight(168);
@@ -139,7 +162,10 @@ QWidget* ToolsHubWidget::buildHubPage() {
         cl->addWidget(d, 1);
         cl->addSpacing(4);
         cl->addWidget(btn);
-        return card;
+        ToolCardEntry entry;
+        entry.card = card;
+        entry.searchText = (heading + " " + desc + " " + keywords).toLower();
+        return entry;
     };
 
     m_hubCards.append(makeCard(&m_imgIcon,
@@ -200,14 +226,45 @@ QWidget* ToolsHubWidget::buildHubPage() {
                                "Protect & Unlock",
                                "Encrypt PDFs with AES-256 passwords and print/copy/edit permissions, or unlock password-protected PDFs safely offline.",
                                "Open Protect && Unlock",
-                               PdfToolId::ProtectPdf));
+                               PdfToolId::ProtectPdf,
+                               "encrypt decrypt security lock password permission aes"));
+
+    m_hubCards.append(makeCard(&m_convertIcon,
+                               "Document Converter",
+                               "Batch convert PDF ↔ TXT, DOCX, XLSX, CSV, plus PPTX → PDF and HTML → PDF completely offline with clear layout notices.",
+                               "Open Document Converter",
+                               PdfToolId::ConvertDocument,
+                               "convert word doc docx excel xls xlsx csv powerpoint ppt pptx html web txt text batch"));
 
     root->addLayout(m_hubGrid);
+    root->addWidget(m_noResultsLabel);
     root->addStretch(1);
 
     scroll->setWidget(page);
     reflowHubGrid();
     return scroll;
+}
+
+void ToolsHubWidget::filterTools(const QString& query) {
+    const QString needle = query.trimmed().toLower();
+    QStringList terms = needle.split(' ', Qt::SkipEmptyParts);
+    int visibleCount = 0;
+    for (auto& entry : m_hubCards) {
+        bool match = true;
+        for (const QString& t : terms) {
+            if (!entry.searchText.contains(t)) {
+                match = false;
+                break;
+            }
+        }
+        entry.card->setVisible(match);
+        if (match) ++visibleCount;
+    }
+    if (m_noResultsLabel) {
+        m_noResultsLabel->setVisible(visibleCount == 0);
+    }
+    m_hubCols = 0; // force reflow of visible cards
+    reflowHubGrid();
 }
 
 void ToolsHubWidget::reflowHubGrid() {
@@ -229,8 +286,15 @@ void ToolsHubWidget::reflowHubGrid() {
     for (int c = 0; c < 3; ++c) {
         m_hubGrid->setColumnStretch(c, c < cols ? 1 : 0);
     }
-    for (int i = 0; i < m_hubCards.size(); ++i) {
-        m_hubGrid->addWidget(m_hubCards[i], i / cols, i % cols);
+    int slot = 0;
+    for (const auto& entry : m_hubCards) {
+        if (!entry.card->isVisibleTo(m_hubScroll ? m_hubScroll->widget() : this) &&
+            m_searchEdit && !m_searchEdit->text().trimmed().isEmpty()) {
+            continue;
+        }
+        if (entry.card->isHidden()) continue;
+        m_hubGrid->addWidget(entry.card, slot / cols, slot % cols);
+        ++slot;
     }
 }
 
@@ -298,6 +362,9 @@ void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
     case PdfToolId::ProtectPdf:
         m_protectPdf->loadSourcePdf(effectivePath);
         break;
+    case PdfToolId::ConvertDocument:
+        m_convertDoc->loadSourcePdf(effectivePath);
+        break;
     default:
         break;
     }
@@ -311,7 +378,8 @@ void ToolsHubWidget::setPdfResolverFn(std::function<QString(const QString&)> fn)
     m_compressPdf->setPdfResolverFn(fn);
     m_rotateCrop->setPdfResolverFn(fn);
     m_metadata->setPdfResolverFn(fn);
-    m_stampPdf->setPdfResolverFn(std::move(fn));
+    m_stampPdf->setPdfResolverFn(fn);
+    m_convertDoc->setPdfResolverFn(std::move(fn));
 }
 
 void ToolsHubWidget::setSaveBackFn(std::function<QString(const QString&)> fn) {
@@ -330,6 +398,7 @@ void ToolsHubWidget::setFileOpenChecker(std::function<bool(const QString&)> fn) 
     m_metadata->setFileOpenChecker(fn);
     m_stampPdf->setFileOpenChecker(fn);
     m_protectPdf->setFileOpenChecker(fn);
+    m_convertDoc->setFileOpenChecker(fn);
 }
 
 void ToolsHubWidget::setCloseOpenFileFn(std::function<bool(const QString&)> fn) {
@@ -414,6 +483,9 @@ bool ToolsHubWidget::handleOpenShortcut() {
     case PdfToolId::ProtectPdf:
         m_protectPdf->chooseSourcePdf();
         return true;
+    case PdfToolId::ConvertDocument:
+        m_convertDoc->promptAddFiles();
+        return true;
     case PdfToolId::Hub:
     default:
         return false;
@@ -432,6 +504,10 @@ void ToolsHubWidget::applyTheme(AppTheme theme) {
     if (m_metadataIcon)   m_metadataIcon->setPixmap(Icons::get(IconId::Info, p.accent, 24).pixmap(24, 24));
     if (m_stampIcon)      m_stampIcon->setPixmap(Icons::get(IconId::Palette, p.accent, 24).pixmap(24, 24));
     if (m_protectIcon)    m_protectIcon->setPixmap(Icons::get(IconId::FilePdf, p.accent, 24).pixmap(24, 24));
+    if (m_convertIcon)    m_convertIcon->setPixmap(Icons::get(IconId::ConvertSwap, p.accent, 24).pixmap(24, 24));
+    if (m_searchEdit) {
+        m_searchEdit->setProperty("searchThemed", true);
+    }
 
     m_imageToPdf->applyTheme(theme);
     m_mergePdf->applyTheme(theme);
@@ -443,6 +519,7 @@ void ToolsHubWidget::applyTheme(AppTheme theme) {
     m_metadata->applyTheme(theme);
     m_stampPdf->applyTheme(theme);
     m_protectPdf->applyTheme(theme);
+    m_convertDoc->applyTheme(theme);
 }
 
 } // namespace pdfstudio

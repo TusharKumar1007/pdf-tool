@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Packages PDF Studio v2.0.0 as a portable Windows x64 zip and (if Inno Setup is found)
+    Packages PDF Studio v2.3.0 as a portable Windows x64 zip and (if Inno Setup is found)
     compiles installer/installer.iss into out/pdf_studio_setup.exe.
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "2.0.0"
+    [string]$Version = "2.3.0"
 )
 
 Set-StrictMode -Version Latest
@@ -60,7 +60,7 @@ Write-Host "Portable package created: $ZipPath" -ForegroundColor Green
 
 # Compile Inno Setup installer if ISCC.exe is installed
 $isccCandidates = @(
-    "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe",
+    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 )

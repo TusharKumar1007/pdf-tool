@@ -2,7 +2,7 @@
 
 A fast, modern, offline-first desktop PDF productivity application built with **C++20**, **Qt 6 Widgets**, **PDFium**, and **QPDF**.
 
-> **Version:** `v2.2.0` (Windows 10 1809+ / Windows 11 x64)  
+> **Version:** `v2.3.0` (Windows 10 1809+ / Windows 11 x64)  
 > **Privacy:** 100% offline processing — no uploads, no telemetry, no accounts.
 
 ![PDF Studio Reader & Annotations](docs/screenshots/reader-annotations.jpg)

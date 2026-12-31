@@ -170,3 +170,16 @@ Chronological engineering log documenting audits, decisions, milestones, and tes
 - **Verification:**
   - **28 / 28** GoogleTest unit tests passing (`Release` x64, 0 errors, 0 warnings).
   - Bumped version to `2.2.0` and rebuilt `out\PdfStudio-win64-portable.zip`.
+
+---
+
+## Stage 4 — Document Conversion (`v2.3.0`)
+- **Conversion Engine (`src/engines/convert/`):**
+  - Added `PdfDocumentConvertEngine`, `PdfTextAndLayoutExtractor`, and lightweight `ZipArchive` (zero extra heavy dependencies).
+  - Supports **PDF ↔ TXT**, **PDF ↔ DOCX** (multi-line table row merging & image-only page embedding), **PDF ↔ Excel (`.xlsx` / `.csv`)**, **PPTX → PDF**, and **HTML → PDF**.
+- **UI & Usability:**
+  - Added `ConvertDocumentWidget` (`src/modules/convert_pdf/`) with batch conversion, overwrite confirmation, `OutputPopup` (`Show in Folder` + `Open`), custom format icons (`assets/icons/convert/`), and clear formatting-limitation notices.
+  - Added instant search bar to `ToolsHubWidget` and improved Unicode/emoji filename handling across Reader and Converter.
+- **Verification:**
+  - **32 / 32** GoogleTest unit tests passing (`Release` x64, 0 errors, 0 warnings).
+  - Updated `SettingsWidget.cpp` and `SidebarWidget.cpp` to `2.3.0`, rebuilt Release and `out\PdfStudio-win64-portable.zip`.

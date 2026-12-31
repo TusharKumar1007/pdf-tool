@@ -103,8 +103,8 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
     form->addRow("Default Output Folder:", outRow);
 
     m_cacheMBSpin = new QSpinBox(card);
-    m_cacheMBSpin->setRange(64, 1024);
-    m_cacheMBSpin->setSingleStep(64);
+    m_cacheMBSpin->setRange(32, 512);
+    m_cacheMBSpin->setSingleStep(32);
     m_cacheMBSpin->setSuffix(" MB");
     m_cacheMBSpin->setValue(m_settings->maxCacheMB());
     connect(m_cacheMBSpin, &QSpinBox::valueChanged, this, [this](int mb) {
@@ -136,7 +136,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
     auto* aboutTitle = new QLabel("About PDF Studio", aboutCard);
     aboutTitle->setObjectName("SectionTitle");
     auto* aboutBody = new QLabel(
-        "Version 2.2.0\n"
+        "Version 2.3.0\n"
         "Engine: C++20 · Qt 6.8.2 (LGPL v3) · PDFium (BSD/Apache-2.0) · QPDF (Apache-2.0)\n"
         "Offline-first: all document processing stays strictly on your device.",
         aboutCard);

@@ -13,5 +13,12 @@
         <file>icons/radio_on_dark.svg</file>
         <file>icons/radio_off_warm.svg</file>
         <file>icons/radio_on_warm.svg</file>
+        <file>icons/convert/file-docx.png</file>
+        <file>icons/convert/file-html.png</file>
+        <file>icons/convert/file-pptx.png</file>
+        <file>icons/convert/file-txt.png</file>
+        <file>icons/convert/file-xlsx.png</file>
+        <file>icons/convert/file-csv.png</file>
+        <file>icons/convert/convert-swap.png</file>
     </qresource>
 </RCC>

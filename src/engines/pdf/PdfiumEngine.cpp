@@ -3,6 +3,7 @@
 #include "core/Logger.hpp"
 
 #include <QColor>
+#include <QFile>
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
@@ -11,6 +12,33 @@
 #include <fpdfview.h>
 
 namespace pdfstudio {
+
+struct PdfiumEngine::FileStream {
+    QFile file;
+    FPDF_FILEACCESS access{};
+
+    static int getBlock(void* param, unsigned long position, unsigned char* pBuf, unsigned long size) {
+        auto* self = static_cast<FileStream*>(param);
+        if (!self || !self->file.isOpen()) return 0;
+        if (!self->file.seek(static_cast<qint64>(position))) return 0;
+        const qint64 read = self->file.read(reinterpret_cast<char*>(pBuf), static_cast<qint64>(size));
+        return (read == static_cast<qint64>(size)) ? 1 : 0;
+    }
+
+    bool open(const QString& path) {
+        file.setFileName(path);
+        if (!file.open(QIODevice::ReadOnly)) return false;
+        const qint64 sz = file.size();
+        if (sz <= 0) {
+            file.close();
+            return false;
+        }
+        access.m_FileLen = static_cast<unsigned long>(sz);
+        access.m_GetBlock = &FileStream::getBlock;
+        access.m_Param = this;
+        return true;
+    }
+};
 
 PdfiumEngine::PdfiumEngine() {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -68,8 +96,18 @@ Result<DocumentInfo> PdfiumEngine::openDocument(const QString& filePath, const Q
     std::lock_guard<std::mutex> lock(m_mutex);
     const QByteArray utf8Path = filePath.toUtf8();
     const QByteArray utf8Pass = password.toUtf8();
-    FPDF_DOCUMENT doc = FPDF_LoadDocument(utf8Path.constData(),
-                                          password.isEmpty() ? nullptr : utf8Pass.constData());
+    auto stream = std::make_unique<FileStream>();
+    FPDF_DOCUMENT doc = nullptr;
+
+    if (stream->open(filePath)) {
+        doc = FPDF_LoadCustomDocument(&stream->access,
+                                      password.isEmpty() ? nullptr : utf8Pass.constData());
+    }
+    if (!doc) {
+        stream.reset();
+        doc = FPDF_LoadDocument(utf8Path.constData(),
+                                password.isEmpty() ? nullptr : utf8Pass.constData());
+    }
     if (!doc) {
         const unsigned long err = FPDF_GetLastError();
         if (err == FPDF_ERR_PASSWORD) {
@@ -108,7 +146,7 @@ Result<DocumentInfo> PdfiumEngine::openDocument(const QString& filePath, const Q
     }
     info.metadata.isEncrypted = (FPDF_GetDocPermissions(doc) != 0xFFFFFFFFUL) && !password.isEmpty();
 
-    m_docs.emplace(info.docId, OpenDoc{doc, filePath, pageCount});
+    m_docs.emplace(info.docId, OpenDoc{doc, filePath, pageCount, std::move(stream)});
     if (auto log = Logger::get()) {
         log->info("Opened PDF (docId={}, pages={}, path='{}')", info.docId, pageCount, utf8Path.constData());
     }
