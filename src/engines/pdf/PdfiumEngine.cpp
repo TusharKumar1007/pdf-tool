@@ -13,6 +13,11 @@
 
 namespace pdfstudio {
 
+namespace {
+std::mutex g_pdfiumInitMutex;
+int g_pdfiumInitRefCount = 0;
+} // namespace
+
 struct PdfiumEngine::FileStream {
     QFile file;
     FPDF_FILEACCESS access{};
@@ -42,9 +47,15 @@ struct PdfiumEngine::FileStream {
 
 PdfiumEngine::PdfiumEngine() {
     std::lock_guard<std::mutex> lock(m_mutex);
-    FPDF_LIBRARY_CONFIG config{};
-    config.version = 2;
-    FPDF_InitLibraryWithConfig(&config);
+    {
+        std::lock_guard<std::mutex> libLock(g_pdfiumInitMutex);
+        if (g_pdfiumInitRefCount == 0) {
+            FPDF_LIBRARY_CONFIG config{};
+            config.version = 2;
+            FPDF_InitLibraryWithConfig(&config);
+        }
+        ++g_pdfiumInitRefCount;
+    }
     m_initialized = true;
 }
 
@@ -58,8 +69,14 @@ PdfiumEngine::~PdfiumEngine() {
     }
     m_docs.clear();
     if (m_initialized) {
-        FPDF_DestroyLibrary();
         m_initialized = false;
+        std::lock_guard<std::mutex> libLock(g_pdfiumInitMutex);
+        if (g_pdfiumInitRefCount > 0) {
+            --g_pdfiumInitRefCount;
+            if (g_pdfiumInitRefCount == 0) {
+                FPDF_DestroyLibrary();
+            }
+        }
     }
 }
 

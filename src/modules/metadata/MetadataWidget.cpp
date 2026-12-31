@@ -1,185 +1,247 @@
 #include "modules/metadata/MetadataWidget.hpp"
 #include "engines/pdf/PdfMetadataAndStampEngine.hpp"
-#include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
-#include <QFrame>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QMessageBox>
 #include <QMetaObject>
 #include <QMimeData>
+#include <QPainter>
 #include <QPixmap>
-#include <QScrollArea>
+#include <QResizeEvent>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QtConcurrent/QtConcurrent>
+#include <algorithm>
 
 namespace pdfstudio {
 
 namespace {
 QString formatBytes(qint64 bytes) {
+    if (bytes <= 0) return QStringLiteral("—");
     if (bytes < 1024) return QString("%1 B").arg(bytes);
     if (bytes < 1024 * 1024) return QString("%1 KB").arg(QString::number(bytes / 1024.0, 'f', 1));
     return QString("%1 MB").arg(QString::number(bytes / (1024.0 * 1024.0), 'f', 2));
 }
 } // namespace
 
+class MetadataPreviewWidget : public QWidget {
+public:
+    explicit MetadataPreviewWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumSize(200, 260);
+    }
+
+    QImage image;
+    QColor textColor = QColor("#94A3B8");
+    int zoomPercent = 100;
+    QSize baseViewportSize;
+
+    QSize computeTargetSize() const {
+        if (image.isNull() || baseViewportSize.width() <= 40 || baseViewportSize.height() <= 40) {
+            return baseViewportSize.expandedTo(QSize(260, 320));
+        }
+        const QSize baseAvail = baseViewportSize - QSize(32, 32);
+        const QSize baseFit = image.size().scaled(baseAvail, Qt::KeepAspectRatio);
+        const QSize zoomed = baseFit * (zoomPercent / 100.0);
+        return (zoomed + QSize(32, 32)).expandedTo(baseViewportSize);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::TextAntialiasing, true);
+
+        if (image.isNull()) {
+            p.setPen(textColor);
+            p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap,
+                       "Choose or drop a PDF to inspect and edit its metadata.");
+            return;
+        }
+
+        const qreal dpr = devicePixelRatioF();
+        const QSize baseAvail = (baseViewportSize.width() > 40 && baseViewportSize.height() > 40)
+            ? (baseViewportSize - QSize(32, 32))
+            : (size() - QSize(28, 28));
+        const QSize availLogical = baseAvail * (zoomPercent / 100.0);
+        if (availLogical.width() <= 0 || availLogical.height() <= 0) return;
+
+        const QSize fitLogical = image.size().scaled(availLogical, Qt::KeepAspectRatio);
+        const QRect imgRect((width() - fitLogical.width()) / 2,
+                            (height() - fitLogical.height()) / 2,
+                            fitLogical.width(),
+                            fitLogical.height());
+
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 60));
+        p.drawRoundedRect(imgRect.adjusted(-2, 4, 4, 6), 4, 4);
+
+        QPixmap pm = QPixmap::fromImage(
+            image.scaled(fitLogical * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        pm.setDevicePixelRatio(dpr);
+        p.drawPixmap(imgRect, pm);
+    }
+};
+
 MetadataWidget::MetadataWidget(DocumentManager* docManager,
                                SettingsService* settings,
                                QWidget* parent)
     : QWidget(parent), m_docManager(docManager), m_settings(settings) {
+    setObjectName("MetadataToolScreen");
     setAcceptDrops(true);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    auto* header = new QWidget(this);
-    header->setObjectName("Toolbar");
-    header->setFixedHeight(52);
-    auto* hl = new QHBoxLayout(header);
-    hl->setContentsMargins(14, 6, 14, 6);
-    hl->setSpacing(10);
-
-    m_backBtn = new QPushButton(" Tools", header);
-    m_backBtn->setObjectName("ToolbarChip");
-    m_backBtn->setIconSize(QSize(16, 16));
-    m_backBtn->setCursor(Qt::PointingHandCursor);
-
-    auto* title = new QLabel("Metadata Editor", header);
-    title->setObjectName("SectionTitle");
-    title->setStyleSheet("font-size: 16px; font-weight: 600;");
-
-    m_chooseBtn = new QPushButton("  Choose PDF", header);
-    m_chooseBtn->setObjectName("PrimaryButton");
-    m_chooseBtn->setIconSize(QSize(15, 15));
-    m_chooseBtn->setCursor(Qt::PointingHandCursor);
-
-    hl->addWidget(m_backBtn);
-    hl->addWidget(title);
-    hl->addStretch(1);
-    hl->addWidget(m_chooseBtn);
-    root->addWidget(header);
+    m_header = new ToolHeaderBar("Metadata Editor", IconId::FilePdf, "Change file", this);
+    root->addWidget(m_header);
 
     auto* body = new QHBoxLayout();
-    body->setContentsMargins(24, 20, 24, 20);
-    body->setSpacing(20);
+    body->setContentsMargins(24, 12, 24, 24);
+    body->setSpacing(24);
 
-    auto* cfgCard = new QFrame(this);
-    cfgCard->setObjectName("Card");
-    auto* cardOuter = new QVBoxLayout(cfgCard);
-    cardOuter->setContentsMargins(0, 0, 0, 0);
+    // Center live preview column
+    auto* prevCol = new QVBoxLayout();
+    prevCol->setSpacing(12);
+    m_previewScroll = new QScrollArea(this);
+    m_previewScroll->setFrameShape(QFrame::NoFrame);
+    m_previewScroll->setAlignment(Qt::AlignCenter);
+    m_previewScroll->setWidgetResizable(false);
+    m_previewScroll->setStyleSheet("QScrollArea { background: transparent; border: none; }"
+                                   "QScrollArea > QWidget > QWidget { background: transparent; }");
+    m_previewScroll->setFocusPolicy(Qt::StrongFocus);
+    m_preview = new MetadataPreviewWidget(m_previewScroll);
+    m_previewScroll->setWidget(m_preview);
+    m_previewScroll->installEventFilter(this);
+    m_previewScroll->viewport()->installEventFilter(this);
+    prevCol->addWidget(m_previewScroll, 1);
 
-    auto* scroll = new QScrollArea(cfgCard);
+    auto* barRow = new QHBoxLayout();
+    barRow->addStretch(1);
+    m_previewBar = new ToolPreviewBar(this);
+    m_previewBar->setPageState(1, 1);
+    m_previewBar->setZoomPercent(100);
+    barRow->addWidget(m_previewBar);
+    barRow->addStretch(1);
+    prevCol->addLayout(barRow);
+    body->addLayout(prevCol, 1);
+
+    // Right glass settings panel
+    m_settingsPanel = new QFrame(this);
+    m_settingsPanel->setObjectName("ToolGlassPanel");
+    m_settingsPanel->setMinimumWidth(340);
+    m_settingsPanel->setMaximumWidth(390);
+    auto* spOuter = new QVBoxLayout(m_settingsPanel);
+    spOuter->setContentsMargins(0, 0, 0, 0);
+    spOuter->setSpacing(0);
+
+    auto* scroll = new QScrollArea(m_settingsPanel);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setStyleSheet("QScrollArea { background: transparent; }");
+    scroll->setStyleSheet("QScrollArea { background: transparent; border: none; }");
 
-    auto* scrollContent = new QWidget(scroll);
-    auto* cl = new QVBoxLayout(scrollContent);
-    cl->setContentsMargins(24, 22, 24, 22);
-    cl->setSpacing(14);
+    auto* inner = new QWidget(scroll);
+    inner->setObjectName("ToolScrollInner");
+    auto* il = new QVBoxLayout(inner);
+    il->setContentsMargins(20, 20, 20, 14);
+    il->setSpacing(12);
 
-    m_fileLabel = new QLabel("No PDF selected — click \"Choose PDF\" or drop a PDF here.", scrollContent);
-    m_fileLabel->setObjectName("SectionTitle");
-    m_fileLabel->setWordWrap(true);
-    cl->addWidget(m_fileLabel);
+    // Stat cards row (Pages, PDF version, Size)
+    auto* statsRow = new QHBoxLayout();
+    statsRow->setSpacing(8);
+    auto makeStatCard = [&](const QString& caption, QLabel** outVal) {
+        auto* card = new QFrame(inner);
+        card->setObjectName("MetaStatCard");
+        auto* cl = new QVBoxLayout(card);
+        cl->setContentsMargins(8, 10, 8, 10);
+        cl->setSpacing(2);
+        auto* v = new QLabel("—", card);
+        v->setObjectName("MetaStatVal");
+        v->setAlignment(Qt::AlignCenter);
+        auto* c = new QLabel(caption, card);
+        c->setObjectName("MetaStatCap");
+        c->setAlignment(Qt::AlignCenter);
+        cl->addWidget(v);
+        cl->addWidget(c);
+        *outVal = v;
+        m_statCards.append(card);
+        return card;
+    };
+    statsRow->addWidget(makeStatCard("Pages", &m_statPagesVal), 1);
+    statsRow->addWidget(makeStatCard("PDF version", &m_statVersionVal), 1);
+    statsRow->addWidget(makeStatCard("Size", &m_statSizeVal), 1);
+    il->addLayout(statsRow);
+    il->addSpacing(4);
 
-    m_statsLabel = new QLabel(scrollContent);
-    m_statsLabel->setObjectName("SecondaryText");
-    m_statsLabel->setStyleSheet("font-size: 12.5px;");
-    m_statsLabel->hide();
-    cl->addWidget(m_statsLabel);
+    auto addField = [&](const QString& label, const QString& placeholder) {
+        auto* l = new QLabel(label, inner);
+        l->setObjectName("ToolFieldLabel");
+        auto* e = new QLineEdit(inner);
+        e->setObjectName("ToolInput");
+        e->setPlaceholderText(placeholder);
+        il->addWidget(l);
+        il->addWidget(e);
+        return e;
+    };
 
-    auto* form = new QFormLayout();
-    form->setContentsMargins(0, 6, 0, 4);
-    form->setSpacing(12);
-    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_titleEdit = addField("Title", "Document title");
+    m_authorEdit = addField("Author", "Author name");
+    m_subjectEdit = addField("Subject", "Subject or description");
+    m_keywordsEdit = addField("Keywords", "Comma-separated keywords");
+    m_creatorEdit = addField("Creator", "Creator application");
+    m_producerEdit = addField("Producer", "PDF producer");
 
-    m_titleEdit = new QLineEdit(scrollContent);
-    m_authorEdit = new QLineEdit(scrollContent);
-    m_subjectEdit = new QLineEdit(scrollContent);
-    m_keywordsEdit = new QLineEdit(scrollContent);
-    m_creatorEdit = new QLineEdit(scrollContent);
-    m_producerEdit = new QLineEdit(scrollContent);
+    il->addStretch(1);
+    scroll->setWidget(inner);
+    spOuter->addWidget(scroll, 1);
 
-    m_titleEdit->setPlaceholderText("Document title");
-    m_authorEdit->setPlaceholderText("Author name");
-    m_subjectEdit->setPlaceholderText("Subject / description");
-    m_keywordsEdit->setPlaceholderText("Comma-separated keywords");
-    m_creatorEdit->setPlaceholderText("Creator application");
-    m_producerEdit->setPlaceholderText("PDF producer");
+    // Pinned footer buttons
+    auto* footer = new QWidget(m_settingsPanel);
+    footer->setObjectName("ToolScrollInner");
+    auto* fl = new QVBoxLayout(footer);
+    fl->setContentsMargins(20, 10, 20, 20);
+    fl->setSpacing(10);
 
-    form->addRow("Title:", m_titleEdit);
-    form->addRow("Author:", m_authorEdit);
-    form->addRow("Subject:", m_subjectEdit);
-    form->addRow("Keywords:", m_keywordsEdit);
-    form->addRow("Creator:", m_creatorEdit);
-    form->addRow("Producer:", m_producerEdit);
-    cl->addLayout(form);
-
-    cl->addStretch(1);
-
-    m_progressBar = new QProgressBar(scrollContent);
+    m_progressBar = new QProgressBar(footer);
     m_progressBar->setRange(0, 0);
     m_progressBar->hide();
-    cl->addWidget(m_progressBar);
+    fl->addWidget(m_progressBar);
 
-    auto* btnRow = new QHBoxLayout();
-    btnRow->setSpacing(10);
+    m_saveAsBtn = new QPushButton("Save as new file", footer);
+    m_saveAsBtn->setObjectName("ToolPrimaryBtn");
+    m_saveAsBtn->setCursor(Qt::PointingHandCursor);
+    fl->addWidget(m_saveAsBtn);
 
-    m_clearBtn = new QPushButton("Clear Fields", scrollContent);
-    m_clearBtn->setObjectName("ToolbarChip");
-    m_clearBtn->setMinimumHeight(38);
+    auto* subRow = new QHBoxLayout();
+    subRow->setSpacing(10);
+    m_clearBtn = new QPushButton("Clear fields", footer);
+    m_clearBtn->setObjectName("ToolGhostBtn");
     m_clearBtn->setCursor(Qt::PointingHandCursor);
 
-    m_saveInPlaceBtn = new QPushButton("Save", scrollContent);
-    m_saveInPlaceBtn->setObjectName("SecondaryButton");
-    m_saveInPlaceBtn->setMinimumHeight(38);
-    m_saveInPlaceBtn->setToolTip("Save metadata directly to the original file (asks confirmation)");
+    m_saveInPlaceBtn = new QPushButton("Save", footer);
+    m_saveInPlaceBtn->setObjectName("ToolGhostBtn");
+    m_saveInPlaceBtn->setToolTip("Save metadata directly to the original file (Ctrl+S)");
     m_saveInPlaceBtn->setCursor(Qt::PointingHandCursor);
 
-    m_saveAsBtn = new QPushButton("Save As…", scrollContent);
-    m_saveAsBtn->setObjectName("PrimaryButton");
-    m_saveAsBtn->setMinimumHeight(38);
-    m_saveAsBtn->setCursor(Qt::PointingHandCursor);
+    subRow->addWidget(m_clearBtn, 1);
+    subRow->addWidget(m_saveInPlaceBtn, 1);
+    fl->addLayout(subRow);
+    spOuter->addWidget(footer);
 
-    btnRow->addWidget(m_clearBtn);
-    btnRow->addStretch(1);
-    btnRow->addWidget(m_saveInPlaceBtn);
-    btnRow->addWidget(m_saveAsBtn);
-    cl->addLayout(btnRow);
-
-    scroll->setWidget(scrollContent);
-    cardOuter->addWidget(scroll);
-    body->addWidget(cfgCard, 3);
-
-    auto* prevCard = new QFrame(this);
-    prevCard->setObjectName("Card");
-    prevCard->setMinimumWidth(180);
-    prevCard->setMaximumWidth(300);
-    auto* pl = new QVBoxLayout(prevCard);
-    pl->setContentsMargins(18, 18, 18, 18);
-    pl->setSpacing(10);
-    auto* pt = new QLabel("First Page Preview", prevCard);
-    pt->setObjectName("SectionTitle");
-    m_previewLabel = new QLabel("Select a PDF to preview.", prevCard);
-    m_previewLabel->setObjectName("SecondaryText");
-    m_previewLabel->setAlignment(Qt::AlignCenter);
-    pl->addWidget(pt);
-    pl->addWidget(m_previewLabel, 1);
-    body->addWidget(prevCard);
-
+    body->addWidget(m_settingsPanel);
     root->addLayout(body, 1);
 
-    connect(m_backBtn, &QPushButton::clicked, this, &MetadataWidget::backRequested);
-    connect(m_chooseBtn, &QPushButton::clicked, this, &MetadataWidget::chooseSourcePdf);
+    // Connections
+    connect(m_header, &ToolHeaderBar::backClicked, this, &MetadataWidget::backRequested);
+    connect(m_header, &ToolHeaderBar::actionClicked, this, &MetadataWidget::chooseSourcePdf);
     connect(m_clearBtn, &QPushButton::clicked, this, [this] {
         m_titleEdit->clear();
         m_authorEdit->clear();
@@ -190,6 +252,19 @@ MetadataWidget::MetadataWidget(DocumentManager* docManager,
     });
     connect(m_saveInPlaceBtn, &QPushButton::clicked, this, &MetadataWidget::saveInPlace);
     connect(m_saveAsBtn, &QPushButton::clicked, this, &MetadataWidget::saveAsNew);
+
+    connect(m_previewBar, &ToolPreviewBar::prevPageRequested, this, [this] {
+        if (m_previewPage > 0) renderPreviewPage(m_previewPage - 1);
+    });
+    connect(m_previewBar, &ToolPreviewBar::nextPageRequested, this, [this] {
+        if (m_previewPage + 1 < m_pageCount) renderPreviewPage(m_previewPage + 1);
+    });
+    connect(m_previewBar, &ToolPreviewBar::zoomOutRequested, this, [this] {
+        setPreviewZoom(m_previewZoom - 15);
+    });
+    connect(m_previewBar, &ToolPreviewBar::zoomInRequested, this, [this] {
+        setPreviewZoom(m_previewZoom + 15);
+    });
 
     applyTheme(m_settings->theme());
 }
@@ -211,9 +286,27 @@ void MetadataWidget::setSaveBackFn(std::function<QString(const QString&)> fn) {
 }
 
 void MetadataWidget::applyTheme(AppTheme theme) {
-    const ThemePalette p = ThemeService::paletteFor(theme);
-    m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
-    m_chooseBtn->setIcon(Icons::get(IconId::FolderOpen, p.accentText, 15));
+    m_theme = theme;
+    // Metadata Editor = #0EA5A4 teal -> #2563EB blue
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#0EA5A4"), QColor("#2563EB"));
+    setStyleSheet(buildToolScreenQss("MetadataToolScreen", t));
+    m_header->applyTokens(t);
+    m_previewBar->applyTokens(t);
+
+    const QString borderCss = t.isDark ? "rgba(255,255,255,0.10)" : t.border.name();
+    const QString statQss = QString(
+        "QFrame#MetaStatCard { background: %1; border: 1px solid %2; border-radius: 12px; }"
+        "QLabel#MetaStatVal { color: %3; font-size: 13.5px; font-weight: 700; background: transparent; }"
+        "QLabel#MetaStatCap { color: %4; font-size: 11px; background: transparent; }"
+    ).arg(t.inputBg.name(), borderCss, t.textPrimary.name(), t.textSecondary.name());
+    for (QFrame* card : m_statCards) {
+        if (card) card->setStyleSheet(statQss);
+    }
+
+    if (m_preview) {
+        m_preview->textColor = t.textSecondary;
+        m_preview->update();
+    }
 }
 
 void MetadataWidget::dragEnterEvent(QDragEnterEvent* event) {
@@ -235,9 +328,100 @@ void MetadataWidget::dropEvent(QDropEvent* event) {
     }
 }
 
+void MetadataWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updatePreviewSize();
+}
+
+void MetadataWidget::updatePreviewSize() {
+    if (!m_previewScroll || !m_preview) return;
+    const QSize vp = m_previewScroll->viewport()->size();
+    if (vp.width() > 20 && vp.height() > 20) {
+        m_preview->baseViewportSize = vp;
+        m_preview->resize(m_preview->computeTargetSize());
+    }
+}
+
+void MetadataWidget::setPreviewZoom(int percent) {
+    const int clamped = std::clamp(percent, 50, 200);
+    if (clamped == m_previewZoom) return;
+    m_previewZoom = clamped;
+    if (m_previewBar) m_previewBar->setZoomPercent(m_previewZoom);
+    if (m_preview) {
+        m_preview->zoomPercent = m_previewZoom;
+        updatePreviewSize();
+        m_preview->update();
+    }
+}
+
+bool MetadataWidget::eventFilter(QObject* watched, QEvent* event) {
+    if (m_previewScroll) {
+        if (watched == m_previewScroll->viewport() && event->type() == QEvent::Wheel) {
+            auto* we = static_cast<QWheelEvent*>(event);
+            if (we->modifiers() & Qt::ControlModifier) {
+                const int delta = we->angleDelta().y();
+                if (delta != 0) {
+                    setPreviewZoom(m_previewZoom + (delta > 0 ? 15 : -15));
+                }
+                return true;
+            }
+        }
+        if ((watched == m_previewScroll || watched == m_previewScroll->viewport())
+            && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+            && m_pageCount > 1) {
+            auto* ke = static_cast<QKeyEvent*>(event);
+            if (ke->key() == Qt::Key_Left || ke->key() == Qt::Key_PageUp) {
+                if (event->type() == QEvent::ShortcutOverride) {
+                    event->accept();
+                } else if (m_previewPage > 0) {
+                    renderPreviewPage(m_previewPage - 1);
+                }
+                return true;
+            }
+            if (ke->key() == Qt::Key_Right || ke->key() == Qt::Key_PageDown) {
+                if (event->type() == QEvent::ShortcutOverride) {
+                    event->accept();
+                } else if (m_previewPage + 1 < m_pageCount) {
+                    renderPreviewPage(m_previewPage + 1);
+                }
+                return true;
+            }
+        }
+        if (watched == m_previewScroll->viewport() && event->type() == QEvent::MouseButtonPress) {
+            m_previewScroll->setFocus(Qt::MouseFocusReason);
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void MetadataWidget::chooseSourcePdf() {
     const QString path = QFileDialog::getOpenFileName(this, "Select PDF", {}, "PDF Files (*.pdf)");
     if (!path.isEmpty()) loadSourcePdf(path);
+}
+
+void MetadataWidget::renderPreviewPage(int pageIndex) {
+    if (m_sourcePath.isEmpty() || pageIndex < 0 || pageIndex >= m_pageCount) return;
+    m_previewPage = pageIndex;
+    m_previewBar->setPageState(pageIndex + 1, m_pageCount);
+
+    const QString path = m_sourcePath;
+    (void)QtConcurrent::run([this, path, pageIndex]() {
+        auto* engine = m_docManager->renderEngine();
+        auto openRes = engine->openDocument(path);
+        if (openRes.isErr()) return;
+        const uint64_t id = openRes.value().docId;
+        auto imgRes = engine->renderPage(id, pageIndex, 1.0, ReadingMode::Light);
+        engine->closeDocument(id);
+        if (imgRes.isOk()) {
+            QImage img = std::move(imgRes).value();
+            QMetaObject::invokeMethod(this, [this, path, pageIndex, img = std::move(img)]() {
+                if (m_sourcePath != path || m_previewPage != pageIndex) return;
+                m_preview->image = img;
+                updatePreviewSize();
+                m_preview->update();
+            }, Qt::QueuedConnection);
+        }
+    });
 }
 
 void MetadataWidget::loadSourcePdf(const QString& rawPath) {
@@ -252,13 +436,15 @@ void MetadataWidget::loadSourcePdf(const QString& rawPath) {
 
     const auto& m = res.value();
     m_sourcePath = path;
-    m_fileLabel->setText(QFileInfo(path).fileName());
-    m_statsLabel->setText(QString("%1 page%2  ·  PDF %3  ·  %4")
+    m_pageCount = m.pageCount;
+    m_header->setFileChip(QString("%1 · %2 page%3")
+                              .arg(QFileInfo(path).fileName())
                               .arg(m.pageCount)
-                              .arg(m.pageCount == 1 ? "" : "s")
-                              .arg(m.pdfVersion.isEmpty() ? "—" : m.pdfVersion)
-                              .arg(formatBytes(m.fileSizeBytes)));
-    m_statsLabel->show();
+                              .arg(m.pageCount == 1 ? "" : "s"));
+
+    m_statPagesVal->setText(QString::number(m.pageCount));
+    m_statVersionVal->setText(m.pdfVersion.isEmpty() ? "—" : m.pdfVersion);
+    m_statSizeVal->setText(formatBytes(m.fileSizeBytes));
 
     m_titleEdit->setText(m.title);
     m_authorEdit->setText(m.author);
@@ -266,25 +452,9 @@ void MetadataWidget::loadSourcePdf(const QString& rawPath) {
     m_keywordsEdit->setText(m.keywords);
     m_creatorEdit->setText(m.creator);
     m_producerEdit->setText(m.producer);
-    m_previewLabel->setText("Loading preview…");
 
-    (void)QtConcurrent::run([this, path]() {
-        auto* engine = m_docManager->renderEngine();
-        auto openRes = engine->openDocument(path);
-        if (openRes.isErr()) return;
-        const uint64_t id = openRes.value().docId;
-        auto imgRes = engine->renderPage(id, 0, 0.45, ReadingMode::Light);
-        engine->closeDocument(id);
-        if (imgRes.isOk()) {
-            QImage img = std::move(imgRes).value();
-            QMetaObject::invokeMethod(this, [this, path, img = std::move(img)]() {
-                if (m_sourcePath != path) return;
-                m_previewLabel->setText({});
-                m_previewLabel->setPixmap(QPixmap::fromImage(img).scaled(
-                    240, 340, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            }, Qt::QueuedConnection);
-        }
-    });
+    if (m_previewScroll) m_previewScroll->setFocus(Qt::OtherFocusReason);
+    renderPreviewPage(0);
 }
 
 void MetadataWidget::saveInPlace() {

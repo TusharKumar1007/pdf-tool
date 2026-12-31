@@ -1,5 +1,4 @@
 #include "modules/convert_pdf/ConvertDocumentWidget.hpp"
-#include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
 #include <QCheckBox>
@@ -17,7 +16,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMimeData>
-#include <QPainter>
+#include <QMouseEvent>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
@@ -25,51 +24,28 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrent>
+#include <algorithm>
 
 namespace pdfstudio {
 
 namespace {
 
-IconId iconForFormat(ConvertFormat fmt) {
-    switch (fmt) {
-    case ConvertFormat::Txt:  return IconId::FileTxt;
-    case ConvertFormat::Docx: return IconId::FileDocx;
-    case ConvertFormat::Xlsx:
-    case ConvertFormat::Csv:  return IconId::FileXlsx;
-    case ConvertFormat::Pptx: return IconId::FilePptx;
-    case ConvertFormat::Html: return IconId::FileHtml;
-    }
-    return IconId::FilePdf;
-}
+struct FormatMeta {
+    QString badge;
+    QColor badgeColor;
+    QString subtitle;
+};
 
-QIcon customFormatIcon(ConvertFormat fmt, int size = 18) {
-    QString path;
+FormatMeta metaForFormat(ConvertFormat fmt) {
     switch (fmt) {
-    case ConvertFormat::Txt:  path = ":/icons/convert/file-txt.png"; break;
-    case ConvertFormat::Docx: path = ":/icons/convert/file-docx.png"; break;
-    case ConvertFormat::Xlsx: path = ":/icons/convert/file-xlsx.png"; break;
-    case ConvertFormat::Csv:  path = ":/icons/convert/file-csv.png"; break;
-    case ConvertFormat::Pptx: path = ":/icons/convert/file-pptx.png"; break;
-    case ConvertFormat::Html: path = ":/icons/convert/file-html.png"; break;
+    case ConvertFormat::Docx: return {"W", QColor("#3B82F6"), "Editable Word document"};
+    case ConvertFormat::Xlsx: return {"X", QColor("#10B981"), "Excel spreadsheet"};
+    case ConvertFormat::Txt:  return {"T", QColor("#8B5CF6"), "Plain text content"};
+    case ConvertFormat::Csv:  return {"CSV", QColor("#06B6D4"), "Table data"};
+    case ConvertFormat::Pptx: return {"P", QColor("#F59E0B"), "PowerPoint slides"};
+    case ConvertFormat::Html: return {"H", QColor("#EC4899"), "Web page document"};
     }
-    QPixmap pm(path);
-    if (pm.isNull()) return Icons::get(iconForFormat(fmt), QColor("#2563eb"), size);
-    return QIcon(pm.scaled(size * 2, size * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-}
-
-QIcon tintedSwapIcon(const QColor& color, int size = 18) {
-    QPixmap src(":/icons/convert/convert-swap.png");
-    if (src.isNull()) return Icons::get(IconId::ConvertSwap, color, size);
-    QPixmap scaled = src.scaled(size * 2, size * 2, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    QPixmap tinted(scaled.size());
-    tinted.fill(Qt::transparent);
-    QPainter p(&tinted);
-    p.drawPixmap(0, 0, scaled);
-    p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-    p.fillRect(tinted.rect(), color);
-    p.end();
-    tinted.setDevicePixelRatio(2.0);
-    return QIcon(tinted);
+    return {"?", QColor("#3B82F6"), "Document"};
 }
 
 QString formatSize(qint64 bytes) {
@@ -93,10 +69,31 @@ QString fileDialogFilterFor(bool fromPdf, ConvertFormat fmt) {
     return "All Files (*.*)";
 }
 
+class ClickableFormatCard : public QFrame {
+public:
+    ClickableFormatCard(const std::function<void()>& onClick, QWidget* parent = nullptr)
+        : QFrame(parent), m_onClick(onClick) {
+        setCursor(Qt::PointingHandCursor);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && m_onClick) {
+            m_onClick();
+            return;
+        }
+        QFrame::mousePressEvent(event);
+    }
+
+private:
+    std::function<void()> m_onClick;
+};
+
 } // namespace
 
 ConvertDocumentWidget::ConvertDocumentWidget(SettingsService* settings, QWidget* parent)
     : QWidget(parent), m_settings(settings) {
+    setObjectName("ConvertToolScreen");
     setAcceptDrops(true);
 
     m_watcher = new QFutureWatcher<Result<ConvertSummary>>(this);
@@ -126,7 +123,6 @@ ConvertDocumentWidget::ConvertDocumentWidget(SettingsService* settings, QWidget*
             return;
         }
 
-        // Advance to next queued item
         ++m_activeIndex;
         const int total = m_items.size();
         m_progressBar->setValue(std::min(m_activeIndex, total));
@@ -152,7 +148,6 @@ ConvertDocumentWidget::ConvertDocumentWidget(SettingsService* settings, QWidget*
             return;
         }
 
-        // Launch next item
         QueueItem& next = m_items[m_activeIndex];
         next.statusText = "Converting...";
         refreshQueueList();
@@ -188,109 +183,91 @@ ConvertDocumentWidget::ConvertDocumentWidget(SettingsService* settings, QWidget*
     });
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(28, 22, 28, 22);
-    root->setSpacing(14);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
 
-    // Header row
-    auto* header = new QHBoxLayout();
-    m_backBtn = new QPushButton("Back to Tools", this);
-    m_backBtn->setObjectName("SecondaryButton");
-    m_backBtn->setCursor(Qt::PointingHandCursor);
-    connect(m_backBtn, &QPushButton::clicked, this, &ConvertDocumentWidget::backRequested);
+    // Header with From PDF / To PDF segmented control on right
+    m_header = new ToolHeaderBar("Document Converter", IconId::ConvertSwap, "", this);
+    m_dirSeg = new ToolSegmentedControl({"From PDF", "To PDF"}, m_header);
+    m_dirSeg->setFixedWidth(210);
+    m_header->addRightWidget(m_dirSeg);
+    root->addWidget(m_header);
 
-    auto* titleCol = new QVBoxLayout();
-    titleCol->setSpacing(2);
-    auto* title = new QLabel("Document Converter", this);
-    title->setObjectName("TitleText");
-    auto* subtitle = new QLabel(
-        "Offline batch conversion between PDF, TXT, DOCX, XLSX/CSV, PPTX, and HTML — zero cloud uploads.",
-        this);
-    subtitle->setObjectName("SecondaryText");
-    titleCol->addWidget(title);
-    titleCol->addWidget(subtitle);
-
-    header->addWidget(m_backBtn, 0, Qt::AlignTop);
-    header->addSpacing(12);
-    header->addLayout(titleCol, 1);
-    root->addLayout(header);
-
-    // Direction & format bar card
-    auto* dirCard = new QFrame(this);
-    dirCard->setObjectName("Card");
-    auto* dirLayout = new QVBoxLayout(dirCard);
-    dirLayout->setContentsMargins(16, 12, 16, 12);
-    dirLayout->setSpacing(10);
-
-    auto* topDirRow = new QHBoxLayout();
-    m_fromPdfBtn = new QPushButton("From PDF", dirCard);
-    m_fromPdfBtn->setCheckable(true);
-    m_fromPdfBtn->setMinimumHeight(34);
-    m_fromPdfBtn->setCursor(Qt::PointingHandCursor);
-
-    m_swapBtn = new QPushButton(dirCard);
-    m_swapBtn->setObjectName("IconButton");
-    m_swapBtn->setFixedSize(36, 34);
-    m_swapBtn->setToolTip("Swap conversion direction");
-    m_swapBtn->setCursor(Qt::PointingHandCursor);
-
-    m_toPdfBtn = new QPushButton("To PDF", dirCard);
-    m_toPdfBtn->setCheckable(true);
-    m_toPdfBtn->setMinimumHeight(34);
-    m_toPdfBtn->setCursor(Qt::PointingHandCursor);
-
-    connect(m_fromPdfBtn, &QPushButton::clicked, this, [this] { setDirection(true); });
-    connect(m_toPdfBtn, &QPushButton::clicked, this, [this] { setDirection(false); });
-    connect(m_swapBtn, &QPushButton::clicked, this, [this] { setDirection(!m_fromPdf); });
-
-    topDirRow->addWidget(m_fromPdfBtn);
-    topDirRow->addWidget(m_swapBtn);
-    topDirRow->addWidget(m_toPdfBtn);
-    topDirRow->addStretch(1);
-    dirLayout->addLayout(topDirRow);
-
-    m_formatBar = new QHBoxLayout();
-    m_formatBar->setSpacing(8);
-    dirLayout->addLayout(m_formatBar);
-    root->addWidget(dirCard);
-
-    // Two-pane body
-    auto* body = new QHBoxLayout();
+    auto* body = new QVBoxLayout();
+    body->setContentsMargins(24, 12, 24, 24);
     body->setSpacing(16);
 
-    // Left: Batch file queue
-    auto* queueCard = new QFrame(this);
-    queueCard->setObjectName("Card");
+    m_formatPrompt = new QLabel("Choose an output format, then add your files.", this);
+    m_formatPrompt->setObjectName("ToolFieldLabel");
+    body->addWidget(m_formatPrompt);
+
+    // Format cards strip
+    m_formatRow = new QHBoxLayout();
+    m_formatRow->setSpacing(14);
+    body->addLayout(m_formatRow);
+
+    // Empty state large dashed drop zone (matches mockup)
+    m_dropZone = new QFrame(this);
+    m_dropZone->setObjectName("ConvertDropZone");
+    auto* dl = new QVBoxLayout(m_dropZone);
+    dl->setAlignment(Qt::AlignCenter);
+    dl->setSpacing(12);
+
+    m_dropIconTile = new QLabel(m_dropZone);
+    m_dropIconTile->setFixedSize(56, 56);
+    m_dropIconTile->setAlignment(Qt::AlignCenter);
+
+    m_dropTitle = new QLabel("Drop your PDF here", m_dropZone);
+    m_dropTitle->setObjectName("ConvertDropTitle");
+    m_dropTitle->setAlignment(Qt::AlignCenter);
+
+    auto* dropSub = new QLabel("Files stay on your computer", m_dropZone);
+    dropSub->setObjectName("ToolFieldLabel");
+    dropSub->setAlignment(Qt::AlignCenter);
+
+    m_browseBtn = new QPushButton("  Browse files", m_dropZone);
+    m_browseBtn->setObjectName("ToolPrimaryBtn");
+    m_browseBtn->setMinimumHeight(40);
+    m_browseBtn->setMinimumWidth(148);
+    m_browseBtn->setCursor(Qt::PointingHandCursor);
+
+    dl->addStretch(1);
+    dl->addWidget(m_dropIconTile, 0, Qt::AlignCenter);
+    dl->addSpacing(4);
+    dl->addWidget(m_dropTitle, 0, Qt::AlignCenter);
+    dl->addWidget(dropSub, 0, Qt::AlignCenter);
+    dl->addSpacing(6);
+    dl->addWidget(m_browseBtn, 0, Qt::AlignCenter);
+    dl->addStretch(1);
+    body->addWidget(m_dropZone, 1);
+
+    // Queue + Options split body (shown once files are added)
+    m_queueBody = new QWidget(this);
+    m_queueBody->setObjectName("ToolScrollInner");
+    auto* qb = new QHBoxLayout(m_queueBody);
+    qb->setContentsMargins(0, 0, 0, 0);
+    qb->setSpacing(20);
+
+    auto* queueCard = new QFrame(m_queueBody);
+    queueCard->setObjectName("ToolGlassPanel");
     auto* ql = new QVBoxLayout(queueCard);
-    ql->setContentsMargins(16, 14, 16, 14);
-    ql->setSpacing(10);
+    ql->setContentsMargins(20, 18, 20, 18);
+    ql->setSpacing(12);
 
     auto* qHeader = new QHBoxLayout();
-    auto* qTitle = new QLabel("Files to Convert (Drag & Drop supported)", queueCard);
-    qTitle->setObjectName("SectionTitle");
-    m_addBtn = new QPushButton("Add Files", queueCard);
-    m_addBtn->setObjectName("PrimaryButton");
+    auto* qTitle = new QLabel("Files to convert", queueCard);
+    qTitle->setObjectName("ConvertSectionTitle");
+    m_addBtn = new QPushButton("  Add files", queueCard);
+    m_addBtn->setObjectName("ToolPrimaryBtn");
+    m_addBtn->setMinimumHeight(34);
+    m_addBtn->setMaximumHeight(36);
     m_addBtn->setCursor(Qt::PointingHandCursor);
     m_removeBtn = new QPushButton("Remove", queueCard);
-    m_removeBtn->setObjectName("SecondaryButton");
+    m_removeBtn->setObjectName("ToolGhostBtn");
     m_removeBtn->setCursor(Qt::PointingHandCursor);
     m_clearBtn = new QPushButton("Clear", queueCard);
-    m_clearBtn->setObjectName("SecondaryButton");
+    m_clearBtn->setObjectName("ToolGhostBtn");
     m_clearBtn->setCursor(Qt::PointingHandCursor);
-    connect(m_addBtn, &QPushButton::clicked, this, &ConvertDocumentWidget::promptAddFiles);
-    connect(m_removeBtn, &QPushButton::clicked, this, [this] {
-        const int row = m_queueList->currentRow();
-        if (row >= 0 && row < m_items.size() && !m_running) {
-            m_items.removeAt(row);
-            refreshQueueList();
-        }
-    });
-    connect(m_clearBtn, &QPushButton::clicked, this, [this] {
-        if (!m_running) {
-            m_items.clear();
-            refreshQueueList();
-        }
-    });
-
     qHeader->addWidget(qTitle, 1);
     qHeader->addWidget(m_addBtn);
     qHeader->addWidget(m_removeBtn);
@@ -298,84 +275,107 @@ ConvertDocumentWidget::ConvertDocumentWidget(SettingsService* settings, QWidget*
     ql->addLayout(qHeader);
 
     m_queueList = new QListWidget(queueCard);
-    m_queueList->setAlternatingRowColors(false);
-    m_queueList->setMinimumHeight(220);
+    m_queueList->setObjectName("ConvertQueueList");
+    m_queueList->setFrameShape(QFrame::NoFrame);
+    m_queueList->setSpacing(4);
     ql->addWidget(m_queueList, 1);
+    qb->addWidget(queueCard, 3);
 
-    body->addWidget(queueCard, 3);
+    // Right options glass panel
+    m_optsPanel = new QFrame(m_queueBody);
+    m_optsPanel->setObjectName("ToolGlassPanel");
+    m_optsPanel->setMinimumWidth(310);
+    m_optsPanel->setMaximumWidth(370);
+    auto* opOuter = new QVBoxLayout(m_optsPanel);
+    opOuter->setContentsMargins(0, 0, 0, 0);
+    opOuter->setSpacing(0);
 
-    // Right: Options & notice
-    auto* optsCard = new QFrame(this);
-    optsCard->setObjectName("Card");
-    optsCard->setMinimumWidth(300);
-    optsCard->setMaximumWidth(390);
-    auto* ol = new QVBoxLayout(optsCard);
-    ol->setContentsMargins(16, 14, 16, 14);
-    ol->setSpacing(12);
+    auto* scroll = new QScrollArea(m_optsPanel);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setStyleSheet("QScrollArea { background: transparent; border: none; }");
 
-    auto* optsTitle = new QLabel("Conversion Options", optsCard);
-    optsTitle->setObjectName("SectionTitle");
+    auto* inner = new QWidget(scroll);
+    inner->setObjectName("ToolScrollInner");
+    auto* ol = new QVBoxLayout(inner);
+    ol->setContentsMargins(18, 14, 18, 10);
+    ol->setSpacing(8);
+
+    auto* optsTitle = new QLabel("Conversion options", inner);
+    optsTitle->setObjectName("ConvertSectionTitle");
     ol->addWidget(optsTitle);
 
-    m_noticeLabel = new QLabel(optsCard);
+    m_noticeLabel = new QLabel(inner);
     m_noticeLabel->setWordWrap(true);
-    m_noticeLabel->setObjectName("SecondaryText");
-    m_noticeLabel->setStyleSheet(
-        "padding: 8px 10px; border-radius: 6px; border: 1px solid rgba(128,128,128,0.28); font-size: 12px;");
+    m_noticeLabel->setObjectName("ConvertNoticeBox");
     ol->addWidget(m_noticeLabel);
 
     // From-PDF options
-    m_fromPdfOptsWidget = new QWidget(optsCard);
+    m_fromPdfOptsWidget = new QWidget(inner);
+    m_fromPdfOptsWidget->setObjectName("ToolScrollInner");
     auto* fpo = new QVBoxLayout(m_fromPdfOptsWidget);
-    fpo->setContentsMargins(0, 0, 0, 0);
+    fpo->setContentsMargins(0, 2, 0, 0);
     fpo->setSpacing(8);
-    fpo->addWidget(new QLabel("Page range (blank = all pages):", m_fromPdfOptsWidget));
+    auto* prLbl = new QLabel("Page range (blank = all pages)", m_fromPdfOptsWidget);
+    prLbl->setObjectName("ToolFieldLabel");
     m_pageRangeEdit = new QLineEdit(m_fromPdfOptsWidget);
+    m_pageRangeEdit->setObjectName("ToolInput");
     m_pageRangeEdit->setPlaceholderText("e.g. 1-3, 5");
-    fpo->addWidget(m_pageRangeEdit);
     m_pageMarkersCheck = new QCheckBox("Include '--- Page N ---' markers (TXT)", m_fromPdfOptsWidget);
     m_pageMarkersCheck->setChecked(true);
-    fpo->addWidget(m_pageMarkersCheck);
     m_separateSheetsCheck = new QCheckBox("One worksheet per PDF page (XLSX)", m_fromPdfOptsWidget);
     m_separateSheetsCheck->setChecked(true);
+    fpo->addWidget(prLbl);
+    fpo->addWidget(m_pageRangeEdit);
+    fpo->addWidget(m_pageMarkersCheck);
     fpo->addWidget(m_separateSheetsCheck);
     ol->addWidget(m_fromPdfOptsWidget);
 
     // To-PDF options
-    m_toPdfOptsWidget = new QWidget(optsCard);
+    m_toPdfOptsWidget = new QWidget(inner);
+    m_toPdfOptsWidget->setObjectName("ToolScrollInner");
     auto* tpo = new QVBoxLayout(m_toPdfOptsWidget);
-    tpo->setContentsMargins(0, 0, 0, 0);
+    tpo->setContentsMargins(0, 2, 0, 0);
     tpo->setSpacing(8);
-    auto* psRow = new QHBoxLayout();
-    psRow->addWidget(new QLabel("Page size:", m_toPdfOptsWidget));
-    m_pageSizeCombo = new QComboBox(m_toPdfOptsWidget);
-    m_pageSizeCombo->addItems({"A4", "Letter", "Legal"});
-    psRow->addWidget(m_pageSizeCombo, 1);
-    tpo->addLayout(psRow);
 
-    auto* orRow = new QHBoxLayout();
-    orRow->addWidget(new QLabel("Orientation:", m_toPdfOptsWidget));
-    m_orientCombo = new QComboBox(m_toPdfOptsWidget);
-    m_orientCombo->addItems({"Portrait", "Landscape"});
-    orRow->addWidget(m_orientCombo, 1);
-    tpo->addLayout(orRow);
+    auto addRowCombo = [&](const QString& label, const QStringList& items) {
+        auto* l = new QLabel(label, m_toPdfOptsWidget);
+        l->setObjectName("ToolFieldLabel");
+        auto* c = new QComboBox(m_toPdfOptsWidget);
+        c->setObjectName("ToolInput");
+        c->addItems(items);
+        tpo->addWidget(l);
+        tpo->addWidget(c);
+        return c;
+    };
+    m_pageSizeCombo = addRowCombo("Page size", {"A4", "Letter", "Legal"});
+    m_orientCombo = addRowCombo("Orientation", {"Portrait", "Landscape"});
 
-    auto* mgRow = new QHBoxLayout();
-    mgRow->addWidget(new QLabel("Margins (mm):", m_toPdfOptsWidget));
+    auto* spinRow = new QHBoxLayout();
+    spinRow->setSpacing(8);
+    auto* mgCol = new QVBoxLayout();
+    auto* mgLbl = new QLabel("Margins (mm)", m_toPdfOptsWidget);
+    mgLbl->setObjectName("ToolFieldLabel");
     m_marginSpin = new QDoubleSpinBox(m_toPdfOptsWidget);
+    m_marginSpin->setObjectName("ToolInput");
     m_marginSpin->setRange(0.0, 40.0);
     m_marginSpin->setValue(14.0);
-    m_marginSpin->setSingleStep(1.0);
-    mgRow->addWidget(m_marginSpin, 1);
-    tpo->addLayout(mgRow);
+    mgCol->addWidget(mgLbl);
+    mgCol->addWidget(m_marginSpin);
 
-    auto* fsRow = new QHBoxLayout();
-    fsRow->addWidget(new QLabel("Base font size (pt):", m_toPdfOptsWidget));
+    auto* fsCol = new QVBoxLayout();
+    auto* fsLbl = new QLabel("Font size (pt)", m_toPdfOptsWidget);
+    fsLbl->setObjectName("ToolFieldLabel");
     m_fontSizeSpin = new QSpinBox(m_toPdfOptsWidget);
+    m_fontSizeSpin->setObjectName("ToolInput");
     m_fontSizeSpin->setRange(6, 28);
     m_fontSizeSpin->setValue(10);
-    fsRow->addWidget(m_fontSizeSpin, 1);
-    tpo->addLayout(fsRow);
+    fsCol->addWidget(fsLbl);
+    fsCol->addWidget(m_fontSizeSpin);
+    spinRow->addLayout(mgCol, 1);
+    spinRow->addLayout(fsCol, 1);
+    tpo->addLayout(spinRow);
 
     m_monospaceCheck = new QCheckBox("Use monospace font for TXT", m_toPdfOptsWidget);
     m_monospaceCheck->setChecked(true);
@@ -383,54 +383,95 @@ ConvertDocumentWidget::ConvertDocumentWidget(SettingsService* settings, QWidget*
     ol->addWidget(m_toPdfOptsWidget);
 
     // Output directory
-    ol->addSpacing(4);
-    ol->addWidget(new QLabel("Output folder:", optsCard));
+    auto* outLbl = new QLabel("Output folder", inner);
+    outLbl->setObjectName("ToolFieldLabel");
+    ol->addWidget(outLbl);
     auto* outRow = new QHBoxLayout();
-    m_outputDirEdit = new QLineEdit(optsCard);
+    outRow->setSpacing(8);
+    m_outputDirEdit = new QLineEdit(inner);
+    m_outputDirEdit->setObjectName("ToolInput");
     const QString defaultOut = settings ? settings->defaultOutputFolder() : QDir::homePath();
     m_outputDirEdit->setText(defaultOut.isEmpty() ? QDir::homePath() : defaultOut);
-    m_browseOutBtn = new QPushButton("Browse...", optsCard);
-    m_browseOutBtn->setObjectName("SecondaryButton");
-    connect(m_browseOutBtn, &QPushButton::clicked, this, [this] {
-        const QString dir = QFileDialog::getExistingDirectory(this, "Choose Output Folder", m_outputDirEdit->text());
-        if (!dir.isEmpty()) m_outputDirEdit->setText(dir);
-    });
+    m_browseOutBtn = new QPushButton(inner);
+    m_browseOutBtn->setObjectName("ToolGhostBtn");
+    m_browseOutBtn->setFixedSize(40, 40);
+    m_browseOutBtn->setIconSize(QSize(16, 16));
+    m_browseOutBtn->setToolTip("Choose output folder");
+    m_browseOutBtn->setStyleSheet("padding: 0px; min-width: 40px; max-width: 40px;");
+    m_browseOutBtn->setCursor(Qt::PointingHandCursor);
     outRow->addWidget(m_outputDirEdit, 1);
     outRow->addWidget(m_browseOutBtn);
     ol->addLayout(outRow);
 
     ol->addStretch(1);
+    scroll->setWidget(inner);
+    opOuter->addWidget(scroll, 1);
 
-    // Progress + action buttons
-    m_progressBar = new QProgressBar(optsCard);
+    // Pinned footer inside options panel
+    auto* footer = new QWidget(m_optsPanel);
+    footer->setObjectName("ToolScrollInner");
+    auto* fl = new QVBoxLayout(footer);
+    fl->setContentsMargins(20, 10, 20, 18);
+    fl->setSpacing(8);
+
+    m_progressBar = new QProgressBar(footer);
     m_progressBar->setVisible(false);
-    ol->addWidget(m_progressBar);
+    fl->addWidget(m_progressBar);
 
-    m_statusLabel = new QLabel("Add files to start converting.", optsCard);
-    m_statusLabel->setObjectName("SecondaryText");
+    m_statusLabel = new QLabel("Ready to convert.", footer);
+    m_statusLabel->setObjectName("ToolFieldLabel");
     m_statusLabel->setWordWrap(true);
-    ol->addWidget(m_statusLabel);
+    fl->addWidget(m_statusLabel);
 
-    auto* actRow = new QHBoxLayout();
-    m_convertBtn = new QPushButton("Convert All", optsCard);
-    m_convertBtn->setObjectName("PrimaryButton");
-    m_convertBtn->setMinimumHeight(38);
+    m_convertBtn = new QPushButton("Convert All", footer);
+    m_convertBtn->setObjectName("ToolPrimaryBtn");
     m_convertBtn->setCursor(Qt::PointingHandCursor);
-    m_cancelBtn = new QPushButton("Cancel", optsCard);
-    m_cancelBtn->setObjectName("SecondaryButton");
-    m_cancelBtn->setMinimumHeight(38);
-    m_cancelBtn->setVisible(false);
-    connect(m_convertBtn, &QPushButton::clicked, this, &ConvertDocumentWidget::startBatchConvert);
-    connect(m_cancelBtn, &QPushButton::clicked, this, &ConvertDocumentWidget::cancelBatchConvert);
-    actRow->addWidget(m_convertBtn, 1);
-    actRow->addWidget(m_cancelBtn);
-    ol->addLayout(actRow);
+    fl->addWidget(m_convertBtn);
 
-    body->addWidget(optsCard, 2);
+    m_cancelBtn = new QPushButton("Cancel", footer);
+    m_cancelBtn->setObjectName("ToolGhostBtn");
+    m_cancelBtn->setVisible(false);
+    m_cancelBtn->setCursor(Qt::PointingHandCursor);
+    fl->addWidget(m_cancelBtn);
+
+    opOuter->addWidget(footer);
+    qb->addWidget(m_optsPanel);
+    body->addWidget(m_queueBody, 1);
+
     root->addLayout(body, 1);
 
+    // Connections
+    connect(m_header, &ToolHeaderBar::backClicked, this, &ConvertDocumentWidget::backRequested);
+    connect(m_dirSeg, &ToolSegmentedControl::currentIndexChanged, this, [this](int idx) {
+        setDirection(idx == 0);
+    });
+    connect(m_browseBtn, &QPushButton::clicked, this, &ConvertDocumentWidget::promptAddFiles);
+    connect(m_addBtn, &QPushButton::clicked, this, &ConvertDocumentWidget::promptAddFiles);
+    connect(m_removeBtn, &QPushButton::clicked, this, [this] {
+        const int row = m_queueList->currentRow();
+        if (row >= 0 && row < m_items.size() && !m_running) {
+            m_items.removeAt(row);
+            refreshQueueList();
+            updateEmptyOrQueueState();
+        }
+    });
+    connect(m_clearBtn, &QPushButton::clicked, this, [this] {
+        if (!m_running) {
+            m_items.clear();
+            refreshQueueList();
+            updateEmptyOrQueueState();
+        }
+    });
+    connect(m_browseOutBtn, &QPushButton::clicked, this, [this] {
+        const QString dir = QFileDialog::getExistingDirectory(this, "Choose Output Folder", m_outputDirEdit->text());
+        if (!dir.isEmpty()) m_outputDirEdit->setText(dir);
+    });
+    connect(m_convertBtn, &QPushButton::clicked, this, &ConvertDocumentWidget::startBatchConvert);
+    connect(m_cancelBtn, &QPushButton::clicked, this, &ConvertDocumentWidget::cancelBatchConvert);
+
     setDirection(true);
-    if (settings) applyTheme(settings->theme());
+    updateEmptyOrQueueState();
+    applyTheme(settings ? settings->theme() : AppTheme::Dark);
 }
 
 ConvertDocumentWidget::~ConvertDocumentWidget() {
@@ -450,60 +491,111 @@ void ConvertDocumentWidget::setFileOpenChecker(std::function<bool(const QString&
 
 void ConvertDocumentWidget::setDirection(bool fromPdf) {
     m_fromPdf = fromPdf;
-    m_fromPdfBtn->setChecked(fromPdf);
-    m_toPdfBtn->setChecked(!fromPdf);
-    m_fromPdfBtn->setObjectName(fromPdf ? "PrimaryButton" : "SecondaryButton");
-    m_toPdfBtn->setObjectName(!fromPdf ? "PrimaryButton" : "SecondaryButton");
-    style()->unpolish(m_fromPdfBtn);
-    style()->polish(m_fromPdfBtn);
-    style()->unpolish(m_toPdfBtn);
-    style()->polish(m_toPdfBtn);
+    if (m_dirSeg) m_dirSeg->setCurrentIndex(fromPdf ? 0 : 1, false);
+    m_formatPrompt->setText(fromPdf
+        ? "Choose an output format, then add your files."
+        : "Choose an input format, then add your files.");
+    m_dropTitle->setText(fromPdf ? "Drop your PDF here" : "Drop your files here");
 
     if (fromPdf && (m_format == ConvertFormat::Pptx || m_format == ConvertFormat::Html)) {
         m_format = ConvertFormat::Docx;
     }
-    rebuildFormatButtons();
+    rebuildFormatCards();
     updateOptionsVisibility();
 }
 
 void ConvertDocumentWidget::setFormat(ConvertFormat fmt) {
     m_format = fmt;
-    rebuildFormatButtons();
+    refreshFormatCardStyles();
     updateOptionsVisibility();
 }
 
-void ConvertDocumentWidget::rebuildFormatButtons() {
-    while (m_formatBar->count() > 0) {
-        QLayoutItem* item = m_formatBar->takeAt(0);
-        if (item->widget()) item->widget()->deleteLater();
+void ConvertDocumentWidget::refreshFormatCardStyles() {
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#3B82F6"), QColor("#2563EB"));
+    const QString borderInactive = t.isDark ? "rgba(255,255,255,0.09)" : t.border.name();
+    for (const auto& info : m_formatCards) {
+        if (!info.card) continue;
+        const FormatMeta meta = metaForFormat(info.format);
+        const bool active = (info.format == m_format);
+        const QString cardBg = active
+            ? (t.isDark
+                ? QString("qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(%1,%2,%3,0.22), stop:1 %4)")
+                      .arg(meta.badgeColor.red()).arg(meta.badgeColor.green()).arg(meta.badgeColor.blue())
+                      .arg(t.panel.name())
+                : QString("rgba(%1,%2,%3,0.10)")
+                      .arg(meta.badgeColor.red()).arg(meta.badgeColor.green()).arg(meta.badgeColor.blue()))
+            : (t.isDark
+                ? QString("qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(%1,%2,%3,0.10), stop:1 %4)")
+                      .arg(meta.badgeColor.red()).arg(meta.badgeColor.green()).arg(meta.badgeColor.blue())
+                      .arg(t.panel.name())
+                : t.panel.name());
+
+        info.card->setStyleSheet(QString(
+            "QFrame#ConvertFormatCard { background: %1; border: %2 solid %3; border-radius: 16px; }"
+            "QFrame#ConvertFormatCard:hover { border-color: %4; }"
+        ).arg(cardBg, active ? "1.8px" : "1px", active ? t.accent.name() : borderInactive, meta.badgeColor.name()));
+    }
+}
+
+void ConvertDocumentWidget::rebuildFormatCards() {
+    setUpdatesEnabled(false);
+    while (m_formatRow->count() > 0) {
+        QLayoutItem* item = m_formatRow->takeAt(0);
+        if (QWidget* w = item->widget()) {
+            w->hide();
+            delete w;
+        }
         delete item;
     }
-    m_formatButtons.clear();
+    m_formatCards.clear();
 
     const QVector<ConvertFormat> fmts = m_fromPdf
         ? QVector<ConvertFormat>{ConvertFormat::Docx, ConvertFormat::Xlsx, ConvertFormat::Txt, ConvertFormat::Csv}
         : QVector<ConvertFormat>{ConvertFormat::Docx, ConvertFormat::Xlsx, ConvertFormat::Pptx,
                                  ConvertFormat::Html, ConvertFormat::Txt, ConvertFormat::Csv};
 
-    const ThemePalette p = ThemeService::paletteFor(m_theme);
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#3B82F6"), QColor("#2563EB"));
+
     for (ConvertFormat fmt : fmts) {
-        const QString label = m_fromPdf
+        const FormatMeta meta = metaForFormat(fmt);
+        auto* card = new ClickableFormatCard([this, fmt] {
+            if (!m_running) setFormat(fmt);
+        }, this);
+        card->setObjectName("ConvertFormatCard");
+        card->setMinimumHeight(112);
+
+        auto* cl = new QVBoxLayout(card);
+        cl->setContentsMargins(18, 16, 18, 16);
+        cl->setSpacing(6);
+
+        auto* badge = new QLabel(meta.badge, card);
+        badge->setFixedSize(36, 36);
+        badge->setAlignment(Qt::AlignCenter);
+        badge->setStyleSheet(QString(
+            "background: %1; color: #FFFFFF; border-radius: 9px; font-size: %2px; font-weight: 700;"
+        ).arg(meta.badgeColor.name()).arg(meta.badge.size() >= 3 ? 11 : 14));
+
+        const QString titleText = m_fromPdf
             ? QString("PDF → %1").arg(PdfDocumentConvertEngine::formatExtension(fmt).toUpper())
             : QString("%1 → PDF").arg(PdfDocumentConvertEngine::formatExtension(fmt).toUpper());
-        auto* btn = new QPushButton(label, this);
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setMinimumHeight(34);
-        btn->setCheckable(true);
-        const bool active = (fmt == m_format);
-        btn->setChecked(active);
-        btn->setObjectName(active ? "PrimaryButton" : "SecondaryButton");
-        btn->setIcon(customFormatIcon(fmt, 18));
-        btn->setIconSize(QSize(18, 18));
-        connect(btn, &QPushButton::clicked, this, [this, fmt] { setFormat(fmt); });
-        m_formatBar->addWidget(btn);
-        m_formatButtons.append(FormatBtnInfo{btn, fmt, active});
+        auto* titleLbl = new QLabel(titleText, card);
+        titleLbl->setStyleSheet(QString("color: %1; font-size: 14px; font-weight: 700; background: transparent;")
+                                    .arg(t.textPrimary.name()));
+
+        auto* subLbl = new QLabel(meta.subtitle, card);
+        subLbl->setStyleSheet(QString("color: %1; font-size: 11.5px; background: transparent;")
+                                  .arg(t.textSecondary.name()));
+
+        cl->addWidget(badge);
+        cl->addSpacing(4);
+        cl->addWidget(titleLbl);
+        cl->addWidget(subLbl);
+
+        m_formatRow->addWidget(card, 1);
+        m_formatCards.append(FormatCardInfo{card, fmt});
     }
-    m_formatBar->addStretch(1);
+    refreshFormatCardStyles();
+    setUpdatesEnabled(true);
 }
 
 void ConvertDocumentWidget::updateOptionsVisibility() {
@@ -513,6 +605,12 @@ void ConvertDocumentWidget::updateOptionsVisibility() {
     m_separateSheetsCheck->setVisible(m_fromPdf && m_format == ConvertFormat::Xlsx);
     m_monospaceCheck->setVisible(!m_fromPdf && m_format == ConvertFormat::Txt);
     m_noticeLabel->setText(PdfDocumentConvertEngine::limitationNotice(m_fromPdf, m_format));
+}
+
+void ConvertDocumentWidget::updateEmptyOrQueueState() {
+    const bool hasItems = !m_items.isEmpty();
+    m_dropZone->setVisible(!hasItems);
+    m_queueBody->setVisible(hasItems);
 }
 
 void ConvertDocumentWidget::addFiles(const QStringList& paths) {
@@ -525,10 +623,9 @@ void ConvertDocumentWidget::addFiles(const QStringList& paths) {
         QString effective = raw;
         if (fi.suffix().compare("pdf", Qt::CaseInsensitive) == 0 && m_resolvePdfFn) {
             effective = m_resolvePdfFn(raw);
-            if (effective.isEmpty()) continue; // Cancelled password prompt
+            if (effective.isEmpty()) continue;
         }
 
-        // Auto-detect direction if user drops a non-PDF file while in From-PDF mode
         const QString ext = fi.suffix().toLower();
         if (m_fromPdf && ext != "pdf") {
             if (ext == "docx") { setDirection(false); setFormat(ConvertFormat::Docx); }
@@ -547,6 +644,7 @@ void ConvertDocumentWidget::addFiles(const QStringList& paths) {
     }
     if (added > 0) {
         refreshQueueList();
+        updateEmptyOrQueueState();
         m_statusLabel->setText(QString("%1 file(s) ready to convert.").arg(m_items.size()));
     }
 }
@@ -566,22 +664,19 @@ void ConvertDocumentWidget::loadSourcePdf(const QString& pdfPath, ConvertFormat 
 
 void ConvertDocumentWidget::refreshQueueList() {
     m_queueList->clear();
-    const ThemePalette p = ThemeService::paletteFor(m_theme);
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#3B82F6"), QColor("#2563EB"));
     for (const auto& item : m_items) {
         const QFileInfo fi(item.inputPath);
         const QString line = QString("%1  (%2)  —  %3")
                                  .arg(fi.fileName(), formatSize(fi.size()), item.statusText);
         auto* li = new QListWidgetItem(line, m_queueList);
         const bool isPdf = (fi.suffix().compare("pdf", Qt::CaseInsensitive) == 0);
-        li->setIcon(isPdf ? Icons::getDual(IconId::FilePdf,
-                                           item.isError ? QColor("#dc2626") : p.accent,
-                                           QColor(Qt::white), 18)
-                          : customFormatIcon(m_format, 18));
-        if (item.isError) {
-            li->setForeground(QColor("#dc2626"));
-        } else if (item.isDone) {
-            li->setForeground(QColor("#16a34a"));
-        }
+        li->setIcon(Icons::get(isPdf ? IconId::FilePdf : IconId::FileTxt,
+                               item.isError ? QColor("#EF4444") : (item.isDone ? QColor("#10B981") : t.accent),
+                               18));
+        if (item.isError) li->setForeground(QColor("#EF4444"));
+        else if (item.isDone) li->setForeground(QColor("#10B981"));
+        else li->setForeground(t.textPrimary);
     }
 }
 
@@ -598,34 +693,46 @@ void ConvertDocumentWidget::startBatchConvert() {
     }
     QDir().mkpath(outDir);
 
-    // Check for existing output files and ask before overwriting
-    QStringList existingFiles;
+    m_singleOutputOverride.clear();
     const QString checkExt = m_fromPdf ? PdfDocumentConvertEngine::formatExtension(m_format) : "pdf";
-    for (const auto& it : m_items) {
-        const QString base = QFileInfo(it.inputPath).completeBaseName();
-        QString candidate = QDir(outDir).filePath(QString("%1.%2").arg(base, checkExt));
-        if (QFileInfo(candidate) == QFileInfo(it.inputPath)) {
-            candidate = QDir(outDir).filePath(QString("%1_converted.%2").arg(base, checkExt));
-        }
-        if (QFileInfo::exists(candidate)) {
-            existingFiles.append(QFileInfo(candidate).fileName());
-        }
-    }
-    if (!existingFiles.isEmpty()) {
-        const QString detail = existingFiles.size() == 1
-            ? QString("The file \"%1\" already exists in the output folder.\n\nDo you want to overwrite it?")
-                  .arg(existingFiles.first())
-            : QString("%1 output file(s) already exist in the output folder:\n\n%2\n\nDo you want to overwrite them?")
-                  .arg(existingFiles.size())
-                  .arg(existingFiles.mid(0, 5).join("\n") + (existingFiles.size() > 5 ? "\n..." : ""));
-        const auto choice = QMessageBox::question(this,
-                                                  "Overwrite Existing File?",
-                                                  detail,
-                                                  QMessageBox::Yes | QMessageBox::No,
-                                                  QMessageBox::No);
-        if (choice != QMessageBox::Yes) {
-            m_statusLabel->setText("Conversion cancelled (existing files were kept).");
+    if (m_items.size() == 1) {
+        const QString base = QFileInfo(m_items.first().inputPath).completeBaseName();
+        const QString suggested = QDir(outDir).filePath(QString("%1.%2").arg(base, checkExt));
+        const QString filter = QString("%1 Files (*.%2);;All Files (*.*)").arg(checkExt.toUpper(), checkExt);
+        QString chosen = QFileDialog::getSaveFileName(this, "Save Converted File As", suggested, filter);
+        if (chosen.isEmpty()) {
+            m_statusLabel->setText("Conversion cancelled.");
             return;
+        }
+        if (!chosen.endsWith("." + checkExt, Qt::CaseInsensitive)) {
+            chosen += "." + checkExt;
+        }
+        m_singleOutputOverride = chosen;
+    } else {
+        QStringList existingFiles;
+        for (const auto& it : m_items) {
+            const QString base = QFileInfo(it.inputPath).completeBaseName();
+            QString candidate = QDir(outDir).filePath(QString("%1.%2").arg(base, checkExt));
+            if (QFileInfo(candidate) == QFileInfo(it.inputPath)) {
+                candidate = QDir(outDir).filePath(QString("%1_converted.%2").arg(base, checkExt));
+            }
+            if (QFileInfo::exists(candidate)) {
+                existingFiles.append(QFileInfo(candidate).fileName());
+            }
+        }
+        if (!existingFiles.isEmpty()) {
+            const QString detail = QString("%1 output file(s) already exist in the output folder:\n\n%2\n\nDo you want to overwrite them?")
+                                       .arg(existingFiles.size())
+                                       .arg(existingFiles.mid(0, 5).join("\n") + (existingFiles.size() > 5 ? "\n..." : ""));
+            const auto choice = QMessageBox::question(this,
+                                                      "Overwrite Existing Files?",
+                                                      detail,
+                                                      QMessageBox::Yes | QMessageBox::No,
+                                                      QMessageBox::No);
+            if (choice != QMessageBox::Yes) {
+                m_statusLabel->setText("Conversion cancelled (existing files were kept).");
+                return;
+            }
         }
     }
 
@@ -649,8 +756,10 @@ void ConvertDocumentWidget::startBatchConvert() {
                                .arg(QFileInfo(first.inputPath).fileName()));
 
     const QString base = QFileInfo(first.inputPath).completeBaseName();
-    const QString ext = m_fromPdf ? PdfDocumentConvertEngine::formatExtension(m_format) : "pdf";
-    QString outPath = QDir(outDir).filePath(QString("%1.%2").arg(base, ext));
+    const QString ext = checkExt;
+    QString outPath = !m_singleOutputOverride.isEmpty()
+        ? m_singleOutputOverride
+        : QDir(outDir).filePath(QString("%1.%2").arg(base, ext));
     if (QFileInfo(outPath) == QFileInfo(first.inputPath)) {
         outPath = QDir(outDir).filePath(QString("%1_converted.%2").arg(base, ext));
     }
@@ -684,24 +793,9 @@ void ConvertDocumentWidget::setBusy(bool busy) {
     m_addBtn->setEnabled(!busy);
     m_removeBtn->setEnabled(!busy);
     m_clearBtn->setEnabled(!busy);
-    m_fromPdfBtn->setEnabled(!busy);
-    m_toPdfBtn->setEnabled(!busy);
-    m_swapBtn->setEnabled(!busy);
-    for (const auto& info : m_formatButtons) {
-        if (info.button) info.button->setEnabled(!busy);
-    }
+    m_dirSeg->setEnabled(!busy);
     m_cancelBtn->setVisible(busy);
     m_progressBar->setVisible(busy);
-}
-
-bool ConvertDocumentWidget::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == m_backBtn && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
-        const bool hovered = (event->type() == QEvent::Enter);
-        const ThemePalette p = ThemeService::paletteFor(m_theme);
-        m_backBtn->setIcon(Icons::get(IconId::ChevronLeft,
-                                      hovered ? QColor(Qt::white) : p.accent, 16));
-    }
-    return QWidget::eventFilter(watched, event);
 }
 
 void ConvertDocumentWidget::dragEnterEvent(QDragEnterEvent* event) {
@@ -720,12 +814,40 @@ void ConvertDocumentWidget::dropEvent(QDropEvent* event) {
 
 void ConvertDocumentWidget::applyTheme(AppTheme theme) {
     m_theme = theme;
-    const ThemePalette p = ThemeService::paletteFor(theme);
-    m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.accent, 16));
-    m_backBtn->installEventFilter(this);
-    m_swapBtn->setIcon(tintedSwapIcon(p.accent, 18));
-    m_swapBtn->setIconSize(QSize(18, 18));
-    rebuildFormatButtons();
+    // Document Converter = #3B82F6 -> #2563EB
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#3B82F6"), QColor("#2563EB"));
+    const QString borderCss = t.isDark ? "rgba(255,255,255,0.12)" : t.border.name();
+
+    setStyleSheet(buildToolScreenQss("ConvertToolScreen", t) + QString(
+        "QFrame#ConvertDropZone {"
+        "  background: %1; border: 1.5px dashed %2; border-radius: 20px;"
+        "}"
+        "QLabel#ConvertDropTitle { color: %3; font-size: 16px; font-weight: 700; background: transparent; }"
+        "QLabel#ConvertSectionTitle { color: %3; font-size: 14px; font-weight: 700; background: transparent; }"
+        "QLabel#ConvertNoticeBox {"
+        "  background: %4; color: %5; border: 1px solid %2; border-radius: 10px;"
+        "  padding: 10px 12px; font-size: 11.5px;"
+        "}"
+        "QListWidget#ConvertQueueList { background: transparent; border: none; outline: none; }"
+    ).arg(t.isDark ? "rgba(23,27,56,0.55)" : t.panel.name(),
+          borderCss,
+          t.textPrimary.name(),
+          t.inputBg.name(),
+          t.textSecondary.name()));
+
+    m_header->applyTokens(t);
+    m_dirSeg->applyTokens(t);
+
+    m_dropIconTile->setStyleSheet(QString(
+        "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #3B82F6, stop:1 #2563EB);"
+        "border-radius: 15px;"
+    ));
+    m_dropIconTile->setPixmap(Icons::get(IconId::ArrowUp, Qt::white, 24).pixmap(24, 24));
+    m_browseBtn->setIcon(Icons::get(IconId::FolderOpen, Qt::white, 15));
+    m_addBtn->setIcon(Icons::get(IconId::Plus, Qt::white, 14));
+    m_browseOutBtn->setIcon(Icons::get(IconId::FolderOpen, t.textPrimary, 16));
+
+    rebuildFormatCards();
     refreshQueueList();
 }
 

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(PdfStudio
-    VERSION 2.3.0
+    VERSION 2.4.0
     DESCRIPTION "Modern, high-performance offline-first PDF desktop application"
     LANGUAGES CXX
 )
@@ -119,6 +119,8 @@ add_executable(PdfStudio WIN32
     src/ui/PasswordDialog.cpp
     src/ui/SidebarWidget.hpp
     src/ui/SidebarWidget.cpp
+    src/ui/ToolTheme.hpp
+    src/ui/ToolTheme.cpp
     src/ui/OutputPopup.hpp
     src/ui/OutputPopup.cpp
     src/ui/ToastBanner.hpp

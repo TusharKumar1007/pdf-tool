@@ -2,26 +2,26 @@
 
 A fast, modern, offline-first desktop PDF productivity application built with **C++20**, **Qt 6 Widgets**, **PDFium**, and **QPDF**.
 
-> **Version:** `v2.3.0` (Windows 10 1809+ / Windows 11 x64)  
+> **Version:** `v2.4.0` (Windows 10 1809+ / Windows 11 x64)  
 > **Privacy:** 100% offline processing — no uploads, no telemetry, no accounts.
 
-![PDF Studio Reader & Annotations](docs/screenshots/reader-annotations.jpg)
+![PDF Studio Home Dashboard](docs/screenshots/home-dashboard.png)
 
 ---
 
 ## Screenshots
 
-| Outline (Bookmarks) & Dark Mode | PDF Tools Hub |
+| PDF Reader, Annotations & Tools Panel | PDF Tools Hub |
 | :---: | :---: |
-| ![Outline and Dark Mode](docs/screenshots/reader-outline.png) | ![PDF Tools Hub](docs/screenshots/tools-hub.png) |
+| ![Reader with Annotations and Tools Panel](docs/screenshots/reader-annotations.png) | ![PDF Tools Hub](docs/screenshots/tools-hub.png) |
 
-| Page Organizer | Print Dialog |
+| Page Organizer | Dark Mode & Search |
 | :---: | :---: |
-| ![Page Organizer](docs/screenshots/page-organizer.jpg) | ![Fluent Print Dialog](docs/screenshots/print-dialog.jpg) |
+| ![Page Organizer](docs/screenshots/page-organizer.jpg) | ![Dark Mode and Search](docs/screenshots/reader-dark-search.jpg) |
 
-| Eye Comfort Reading Mode |
+| Eye Comfort Mode & Print Dialog |
 | :---: |
-| ![Eye Comfort Mode](docs/screenshots/eye-comfort-mode.jpg) |
+| ![Eye Comfort Mode and Print Dialog](docs/screenshots/print-dialog.jpg) |
 
 ---
 
@@ -46,7 +46,7 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Annotations & Compliant `/Annots` Saving:** Collapsible **`Annotate`** toolbar (Highlight, Underline, Strikethrough, Sticky Note, styled Text Box with size/Bold/Italic/Underline/align/color, Freehand Ink with color-matched pencil cursor, Rectangle, Ellipse, Line, Eraser), drag-to-move without switching mode, `Notes` panel with color-dot recoloring & delete, `Ctrl+Z` / `Ctrl+Y` undo/redo, **Save In-Place** / **Save As…** with ISO 32000-1 `/AP` appearance streams (preserves `/Link` hyperlinks)
 - **Output Notification Popup:** Bottom-right card with **Open**, **Show in Folder**, and **"Don't show this message again"** (re-enable anytime in Settings)
 - **Document Info:** Metadata, PDF version, page count, and file size
-- **UI Themes:** Light Mode, Dark Mode, and Eye Comfort Mode with native DWM dark titlebar, rounded Fluent-style dropdown/context menus, and custom app icon (`assets/icons/app.ico`)
+- **UI Themes & Modern Tool Screens:** Deep navy, Light, and Eye Comfort themes with native DWM dark titlebar, glass-style tool panels, per-tool accent gradients, rounded dropdown/context menus, and custom app icon (`assets/icons/app.ico`)
 
 ### Essential PDF Tools
 - **Image to PDF:** JPG, JPEG, PNG, BMP, TIFF, WEBP — live cached preview, instant zero-lag rotation, drag-and-drop reordering, A4/A3/Letter/Legal/Original, Auto/Portrait/Landscape, Fit/Fill/Stretch, custom margins (mm), JPEG quality slider, background color, one-image-per-page or 2×2 grid, progress & cancellation, fast lossless JPEG `/DCTDecode` pass-through

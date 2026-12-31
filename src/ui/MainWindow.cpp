@@ -337,9 +337,7 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
         m_settings->setLastOpenedDocument(info.filePath);
         m_settings->sync();
         navigateTo(NavPage::Reader);
-        statusBar()->showMessage(QString("Opened %1 (%2 pages)")
-                                     .arg(QFileInfo(info.filePath).fileName())
-                                     .arg(info.pageCount));
+        statusBar()->showMessage("Ready · Offline-first");
     });
     connect(m_docManager, &DocumentManager::documentOpenFailed,
             this, [this, normalizedKey](QString filePath, QString code, QString message) {

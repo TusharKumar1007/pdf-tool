@@ -2,6 +2,7 @@
 
 #include "engines/convert/PdfDocumentConvertEngine.hpp"
 #include "settings/SettingsService.hpp"
+#include "ui/ToolTheme.hpp"
 
 #include <QFutureWatcher>
 #include <QStringList>
@@ -12,6 +13,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QFrame;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
@@ -44,7 +46,6 @@ signals:
     void notifyRequested(const QString& message, int level);
 
 protected:
-    bool eventFilter(QObject* watched, QEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
 
@@ -60,15 +61,17 @@ private:
 
     void setDirection(bool fromPdf);
     void setFormat(ConvertFormat fmt);
-    void rebuildFormatButtons();
+    void rebuildFormatCards();
+    void refreshFormatCardStyles();
     void updateOptionsVisibility();
+    void updateEmptyOrQueueState();
     void refreshQueueList();
     void startBatchConvert();
     void cancelBatchConvert();
     void setBusy(bool busy);
 
     SettingsService* m_settings = nullptr;
-    AppTheme m_theme = AppTheme::Light;
+    AppTheme m_theme = AppTheme::Dark;
     std::function<QString(const QString&)> m_resolvePdfFn;
     std::function<bool(const QString&)> m_isFileOpenFn;
 
@@ -76,23 +79,29 @@ private:
     ConvertFormat m_format = ConvertFormat::Docx;
     QVector<QueueItem> m_items;
 
-    QPushButton* m_backBtn = nullptr;
-    QPushButton* m_fromPdfBtn = nullptr;
-    QPushButton* m_toPdfBtn = nullptr;
-    QPushButton* m_swapBtn = nullptr;
-    QHBoxLayout* m_formatBar = nullptr;
-    struct FormatBtnInfo {
-        QPushButton* button = nullptr;
-        ConvertFormat format = ConvertFormat::Txt;
-        bool active = false;
-    };
-    QVector<FormatBtnInfo> m_formatButtons;
+    ToolHeaderBar* m_header = nullptr;
+    ToolSegmentedControl* m_dirSeg = nullptr;
+    QLabel* m_formatPrompt = nullptr;
+    QHBoxLayout* m_formatRow = nullptr;
 
+    struct FormatCardInfo {
+        QFrame* card = nullptr;
+        ConvertFormat format = ConvertFormat::Docx;
+    };
+    QVector<FormatCardInfo> m_formatCards;
+
+    QFrame* m_dropZone = nullptr;
+    QLabel* m_dropIconTile = nullptr;
+    QLabel* m_dropTitle = nullptr;
+    QPushButton* m_browseBtn = nullptr;
+
+    QWidget* m_queueBody = nullptr;
     QListWidget* m_queueList = nullptr;
     QPushButton* m_addBtn = nullptr;
     QPushButton* m_removeBtn = nullptr;
     QPushButton* m_clearBtn = nullptr;
 
+    QFrame* m_optsPanel = nullptr;
     QLabel* m_noticeLabel = nullptr;
     QWidget* m_fromPdfOptsWidget = nullptr;
     QLineEdit* m_pageRangeEdit = nullptr;
@@ -117,6 +126,7 @@ private:
     bool m_running = false;
     int m_activeIndex = -1;
     QString m_lastOutputPath;
+    QString m_singleOutputOverride;
     QFutureWatcher<Result<ConvertSummary>>* m_watcher = nullptr;
 };
 

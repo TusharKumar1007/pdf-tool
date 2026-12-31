@@ -2,11 +2,13 @@
 
 #include "services/DocumentManager.hpp"
 #include "settings/SettingsService.hpp"
+#include "ui/ToolTheme.hpp"
 
+#include <QFrame>
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QRadioButton>
+#include <QVector>
 #include <QWidget>
 #include <atomic>
 #include <functional>
@@ -35,10 +37,13 @@ protected:
     void dropEvent(QDropEvent* event) override;
 
 private:
+    void selectLevel(int levelIndex);
+    void refreshLevelCardStyles();
     void runCompress();
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
+    AppTheme m_theme = AppTheme::Dark;
     std::function<bool(const QString&)> m_isFileOpenFn;
     std::function<QString(const QString&)> m_resolvePdfFn;
     std::atomic<bool> m_cancelFlag{false};
@@ -47,21 +52,26 @@ private:
     QString m_lastOutputPath;
     int m_pageCount = 0;
     qint64 m_sourceBytes = 0;
+    int m_selectedLevel = 1; // 0 = HighQuality, 1 = Balanced, 2 = Smallest
 
-    QPushButton* m_backBtn = nullptr;
-    QPushButton* m_chooseBtn = nullptr;
+    ToolHeaderBar* m_header = nullptr;
+    QLabel* m_previewLabel = nullptr;
+
+    QFrame* m_compareCard = nullptr;
+    QLabel* m_origSizeVal = nullptr;
+    QLabel* m_newSizeCap = nullptr;
+    QLabel* m_newSizeVal = nullptr;
+    QLabel* m_savingsBadge = nullptr;
+    QProgressBar* m_ratioBar = nullptr;
+
+    QFrame* m_rightPanel = nullptr;
+    QVector<QFrame*> m_levelCards;
+    QVector<QLabel*> m_levelBadges;
+
+    QProgressBar* m_progressBar = nullptr;
     QPushButton* m_compressBtn = nullptr;
     QPushButton* m_cancelBtn = nullptr;
     QPushButton* m_openResultBtn = nullptr;
-
-    QLabel* m_fileLabel = nullptr;
-    QLabel* m_resultLabel = nullptr;
-    QLabel* m_previewLabel = nullptr;
-
-    QRadioButton* m_highQualityRadio = nullptr;
-    QRadioButton* m_balancedRadio = nullptr;
-    QRadioButton* m_smallestRadio = nullptr;
-    QProgressBar* m_progressBar = nullptr;
 };
 
 } // namespace pdfstudio

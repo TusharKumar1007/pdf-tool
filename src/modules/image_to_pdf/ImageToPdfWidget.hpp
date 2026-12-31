@@ -3,11 +3,13 @@
 #include "core/UndoStack.hpp"
 #include "engines/image/ImageToPdfWriter.hpp"
 #include "settings/SettingsService.hpp"
+#include "ui/ToolTheme.hpp"
 
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFrame>
 #include <QHash>
 #include <QImage>
 #include <QLabel>
@@ -82,7 +84,7 @@ private:
     UndoStack<ImageListSnapshot> m_undoStack;
     ImageListSnapshot m_lastState;
 
-    QPushButton* m_backBtn = nullptr;
+    ToolHeaderBar* m_header = nullptr;
     QPushButton* m_addBtn = nullptr;
     QPushButton* m_undoBtn = nullptr;
     QPushButton* m_redoBtn = nullptr;
@@ -94,17 +96,17 @@ private:
     QPushButton* m_cancelBtn = nullptr;
     QPushButton* m_bgColorBtn = nullptr;
 
+    QFrame* m_queuePanel = nullptr;
+    QFrame* m_settingsPanel = nullptr;
     QListWidget* m_list = nullptr;
     QLabel* m_previewLabel = nullptr;
     QLabel* m_metaLabel = nullptr;
-    QLabel* m_countLabel = nullptr;
 
     QComboBox* m_pageSizeCombo = nullptr;
     QComboBox* m_orientCombo = nullptr;
     QComboBox* m_fitCombo = nullptr;
     QDoubleSpinBox* m_marginSpin = nullptr;
-    QSlider* m_qualitySlider = nullptr;
-    QLabel* m_qualityLabel = nullptr;
+    ToolValueSlider* m_qualitySlider = nullptr;
     QCheckBox* m_onePerPageCheck = nullptr;
     QProgressBar* m_progressBar = nullptr;
 
