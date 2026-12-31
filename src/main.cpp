@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QFileInfo>
 #include <QIcon>
+#include <QPixmapCache>
 #include <QStringList>
 
 #ifdef Q_OS_WIN
@@ -45,15 +46,19 @@ void bringWindowToFront(QWidget* window) {
 int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName("PDFStudio");
     QCoreApplication::setApplicationName("PDF Studio");
-    QCoreApplication::setApplicationVersion("2.2.0");
+    QCoreApplication::setApplicationVersion("2.3.0");
 
     QApplication app(argc, argv);
     app.setWindowIcon(QIcon(":/icons/app.ico"));
+    QPixmapCache::setCacheLimit(4096); // 4 MB pixmap cache (default is 10 MB)
 
-    // Collect absolute paths for any PDF arguments (e.g. "Open With" or Explorer double-click)
+    // Collect absolute paths for any PDF arguments (e.g. "Open With" or Explorer double-click).
+    // Use QCoreApplication::arguments() (UTF-16 GetCommandLineW on Windows) so filenames
+    // with emojis or non-ASCII characters (e.g. 📚) are never corrupted to '?'.
     QStringList pdfArgs;
-    for (int i = 1; i < argc; ++i) {
-        const QString arg = QString::fromLocal8Bit(argv[i]);
+    const QStringList cliArgs = QCoreApplication::arguments();
+    for (int i = 1; i < cliArgs.size(); ++i) {
+        const QString& arg = cliArgs[i];
         if (arg.endsWith(".pdf", Qt::CaseInsensitive) && QFileInfo::exists(arg)) {
             pdfArgs.append(QFileInfo(arg).absoluteFilePath());
         }

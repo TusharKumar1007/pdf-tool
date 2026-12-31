@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(PdfStudio
-    VERSION 2.2.0
+    VERSION 2.4.0
     DESCRIPTION "Modern, high-performance offline-first PDF desktop application"
     LANGUAGES CXX
 )
@@ -71,6 +71,12 @@ add_library(pdfstudio_core STATIC
     src/engines/pdf/PdfSecurityEngine.cpp
     src/engines/pdf/PdfAnnotationEngine.hpp
     src/engines/pdf/PdfAnnotationEngine.cpp
+    src/engines/convert/ZipArchive.hpp
+    src/engines/convert/ZipArchive.cpp
+    src/engines/convert/PdfTextAndLayoutExtractor.hpp
+    src/engines/convert/PdfTextAndLayoutExtractor.cpp
+    src/engines/convert/PdfDocumentConvertEngine.hpp
+    src/engines/convert/PdfDocumentConvertEngine.cpp
     src/engines/image/ImageToPdfWriter.hpp
     src/engines/image/ImageToPdfWriter.cpp
     src/engines/image/PdfImageExporter.hpp
@@ -122,6 +128,8 @@ add_executable(PdfStudio WIN32
     src/ui/PasswordDialog.cpp
     src/ui/SidebarWidget.hpp
     src/ui/SidebarWidget.cpp
+    src/ui/ToolTheme.hpp
+    src/ui/ToolTheme.cpp
     src/ui/OutputPopup.hpp
     src/ui/OutputPopup.cpp
     src/ui/ToastBanner.hpp
@@ -138,6 +146,8 @@ add_executable(PdfStudio WIN32
     src/modules/reader/AnnotationsPanel.cpp
     src/modules/reader/OutlinePanel.hpp
     src/modules/reader/OutlinePanel.cpp
+    src/modules/reader/ReaderToolsPanel.hpp
+    src/modules/reader/ReaderToolsPanel.cpp
     src/modules/reader/PrintDialog.hpp
     src/modules/reader/PrintDialog.cpp
     src/modules/reader/ThumbnailPanel.hpp
@@ -168,6 +178,8 @@ add_executable(PdfStudio WIN32
     src/modules/stamp_pdf/StampPdfWidget.cpp
     src/modules/protect_pdf/ProtectPdfWidget.hpp
     src/modules/protect_pdf/ProtectPdfWidget.cpp
+    src/modules/convert_pdf/ConvertDocumentWidget.hpp
+    src/modules/convert_pdf/ConvertDocumentWidget.cpp
     src/modules/tools/ToolsHubWidget.hpp
     src/modules/tools/ToolsHubWidget.cpp
     assets/resources.qrc
@@ -221,6 +233,7 @@ if(PDFSTUDIO_BUILD_TESTS AND EXISTS "${PDFAPP_DEPS_DIR}/googletest/CMakeLists.tx
         tests/unit/test_stage1_tools.cpp
         tests/unit/test_stage2_tools.cpp
         tests/unit/test_stage3.cpp
+        tests/unit/test_stage4_convert.cpp
     )
     target_link_libraries(PdfStudioTests PRIVATE
         pdfstudio_core

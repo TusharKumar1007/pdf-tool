@@ -1,4 +1,5 @@
 #include "modules/page_organizer/PageOrganizerWidget.hpp"
+#include "core/PageRangeParser.hpp"
 #include "engines/pdf/QpdfEngine.hpp"
 #include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
@@ -647,151 +648,182 @@ private:
 
 PageOrganizerWidget::PageOrganizerWidget(DocumentManager* docManager, SettingsService* settings, QWidget* parent)
     : QWidget(parent), m_docManager(docManager), m_settings(settings) {
+    setObjectName("OrganizerToolScreen");
     setAcceptDrops(true);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    auto* header = new QWidget(this);
-    header->setObjectName("Toolbar");
-    header->setFixedHeight(52);
-    auto* hl = new QHBoxLayout(header);
-    hl->setContentsMargins(12, 6, 16, 6);
-    hl->setSpacing(6);
+    // Header bar
+    m_header = new ToolHeaderBar("Page Organizer", IconId::Layers, "Change file", this);
 
-    m_backBtn = new QPushButton("  Tools", header);
-    m_backBtn->setObjectName("ToolbarChip");
-    m_backBtn->setIconSize(QSize(16, 16));
-    m_backBtn->setCursor(Qt::PointingHandCursor);
+    auto makeHeaderIconBtn = [&](const QString& tip) {
+        auto* b = new QPushButton(m_header);
+        b->setObjectName("OrgHeaderIconBtn");
+        b->setFixedSize(36, 36);
+        b->setIconSize(QSize(16, 16));
+        b->setToolTip(tip);
+        b->setCursor(Qt::PointingHandCursor);
+        return b;
+    };
 
-    auto* title = new QLabel("Page Organizer", header);
-    title->setObjectName("SectionTitle");
-
-    m_openBtn = new QPushButton("  Open PDF", header);
-    m_openBtn->setObjectName("PrimaryButton");
-    m_openBtn->setIconSize(QSize(15, 15));
-    m_openBtn->setCursor(Qt::PointingHandCursor);
-
-    m_undoBtn = new QPushButton(header);
-    m_undoBtn->setObjectName("IconButton");
-    m_undoBtn->setIconSize(QSize(16, 16));
-    m_undoBtn->setToolTip("Undo (Ctrl+Z)");
+    m_undoBtn = makeHeaderIconBtn("Undo (Ctrl+Z)");
     m_undoBtn->setEnabled(false);
-    m_undoBtn->setCursor(Qt::PointingHandCursor);
-
-    m_redoBtn = new QPushButton(header);
-    m_redoBtn->setObjectName("IconButton");
-    m_redoBtn->setIconSize(QSize(16, 16));
-    m_redoBtn->setToolTip("Redo (Ctrl+Y)");
+    m_redoBtn = makeHeaderIconBtn("Redo (Ctrl+Y)");
     m_redoBtn->setEnabled(false);
-    m_redoBtn->setCursor(Qt::PointingHandCursor);
 
-    m_moveLeftBtn = new QPushButton(header);
-    m_moveLeftBtn->setObjectName("IconButton");
-    m_moveLeftBtn->setIconSize(QSize(16, 16));
-    m_moveLeftBtn->setToolTip("Move selected page(s) earlier");
-    m_moveLeftBtn->setCursor(Qt::PointingHandCursor);
-
-    m_moveRightBtn = new QPushButton(header);
-    m_moveRightBtn->setObjectName("IconButton");
-    m_moveRightBtn->setIconSize(QSize(16, 16));
-    m_moveRightBtn->setToolTip("Move selected page(s) later");
-    m_moveRightBtn->setCursor(Qt::PointingHandCursor);
-
-    m_moveToBtn = new QPushButton("Move to…", header);
-    m_moveToBtn->setObjectName("ToolbarChip");
+    m_moveToBtn = new QPushButton("Move to…", m_header);
+    m_moveToBtn->setObjectName("ToolGhostBtn");
     m_moveToBtn->setToolTip("Jump selected page(s) directly to a page position (e.g. 1)");
     m_moveToBtn->setCursor(Qt::PointingHandCursor);
 
-    m_rotLeftBtn = new QPushButton(header);
-    m_rotLeftBtn->setObjectName("IconButton");
-    m_rotLeftBtn->setIconSize(QSize(16, 16));
-    m_rotLeftBtn->setToolTip("Rotate selected left 90°");
-    m_rotLeftBtn->setCursor(Qt::PointingHandCursor);
-
-    m_rotRightBtn = new QPushButton(header);
-    m_rotRightBtn->setObjectName("IconButton");
-    m_rotRightBtn->setIconSize(QSize(16, 16));
-    m_rotRightBtn->setToolTip("Rotate selected right 90°");
-    m_rotRightBtn->setCursor(Qt::PointingHandCursor);
-
-    m_deleteBtn = new QPushButton(header);
-    m_deleteBtn->setObjectName("IconButton");
-    m_deleteBtn->setIconSize(QSize(16, 16));
-    m_deleteBtn->setToolTip("Delete selected pages");
-    m_deleteBtn->setCursor(Qt::PointingHandCursor);
-
-    m_extractBtn = new QPushButton("Extract Selected", header);
-    m_extractBtn->setObjectName("SecondaryButton");
+    m_extractBtn = new QPushButton("Extract selected", m_header);
+    m_extractBtn->setObjectName("ToolGhostBtn");
     m_extractBtn->setCursor(Qt::PointingHandCursor);
 
-    m_resetBtn = new QPushButton("Reset", header);
-    m_resetBtn->setObjectName("ToolbarChip");
-    m_resetBtn->setCursor(Qt::PointingHandCursor);
+    m_header->addRightWidget(m_undoBtn);
+    m_header->addRightWidget(m_redoBtn);
+    m_header->addRightWidget(m_moveToBtn);
+    m_header->addRightWidget(m_extractBtn);
+    root->addWidget(m_header);
 
-    m_saveInPlaceBtn = new QPushButton("Save", header);
-    m_saveInPlaceBtn->setObjectName("SecondaryButton");
-    m_saveInPlaceBtn->setToolTip("Overwrite original PDF in place (Ctrl+S, asks confirmation)");
-    m_saveInPlaceBtn->setCursor(Qt::PointingHandCursor);
+    // Main two-column body: grid + floating action bar | right selection & save glass panel
+    auto* body = new QHBoxLayout();
+    body->setContentsMargins(24, 10, 24, 20);
+    body->setSpacing(20);
 
-    m_saveBtn = new QPushButton("Save As…", header);
-    m_saveBtn->setObjectName("PrimaryButton");
-    m_saveBtn->setToolTip("Save organized pages as a new PDF file");
-    m_saveBtn->setCursor(Qt::PointingHandCursor);
+    auto* leftCol = new QVBoxLayout();
+    leftCol->setSpacing(10);
 
-    hl->addWidget(m_backBtn);
-    hl->addWidget(title);
-    hl->addSpacing(8);
-    hl->addWidget(m_openBtn);
-    hl->addStretch(1);
-    hl->addWidget(m_undoBtn);
-    hl->addWidget(m_redoBtn);
-    hl->addWidget(m_moveLeftBtn);
-    hl->addWidget(m_moveRightBtn);
-    hl->addWidget(m_moveToBtn);
-    hl->addWidget(m_rotLeftBtn);
-    hl->addWidget(m_rotRightBtn);
-    hl->addWidget(m_deleteBtn);
-    hl->addSpacing(4);
-    hl->addWidget(m_extractBtn);
-    hl->addWidget(m_resetBtn);
-    hl->addSpacing(4);
-    hl->addWidget(m_saveInPlaceBtn);
-    hl->addWidget(m_saveBtn);
-    auto* headerScroll = new QScrollArea(this);
-    headerScroll->setWidgetResizable(true);
-    headerScroll->setFrameShape(QFrame::NoFrame);
-    headerScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    headerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    headerScroll->setFixedHeight(52);
-    headerScroll->setWidget(header);
-    root->addWidget(headerScroll);
-
-    auto* subBar = new QHBoxLayout();
-    subBar->setContentsMargins(20, 10, 20, 6);
     m_statusLabel = new QLabel(
-        "Click \"Open PDF\" (or drop a PDF here). Drag pages onto another page slot — or use ◀ / ▶ buttons — to reorder. Ctrl+Click selects multiple.",
+        "Click \"Change file\" (or drop a PDF here). Drag pages to reorder, Ctrl+Click for multi-select, double-click to preview.",
         this);
-    m_statusLabel->setObjectName("SecondaryText");
-    m_statusLabel->setStyleSheet("font-size: 12px;");
+    m_statusLabel->setObjectName("ToolFieldLabel");
     m_statusLabel->setWordWrap(true);
-    subBar->addWidget(m_statusLabel, 1);
-    root->addLayout(subBar);
+    leftCol->addWidget(m_statusLabel);
 
     m_progressBar = new QProgressBar(this);
     m_progressBar->setRange(0, 0);
     m_progressBar->hide();
-    root->addWidget(m_progressBar);
+    leftCol->addWidget(m_progressBar);
 
     m_grid = new OrganizerGridWidget(this);
+    m_grid->setObjectName("OrgThumbGrid");
     m_grid->onAboutToReorder = [this] { pushUndoSnapshot(); };
     m_grid->onReordered = [this] { relabelAllPages(); };
     connect(m_grid, &QListWidget::itemActivated, this, &PageOrganizerWidget::previewItem);
-    root->addWidget(m_grid, 1);
+    connect(m_grid, &QListWidget::itemSelectionChanged, this, &PageOrganizerWidget::updateSelectionBar);
+    leftCol->addWidget(m_grid, 1);
 
-    connect(m_backBtn, &QPushButton::clicked, this, &PageOrganizerWidget::backRequested);
-    connect(m_openBtn, &QPushButton::clicked, this, &PageOrganizerWidget::openSourcePdf);
+    // Floating rounded action bar centered under the thumbnail grid
+    auto* barRow = new QHBoxLayout();
+    barRow->addStretch(1);
+    m_actionBar = new QFrame(this);
+    m_actionBar->setObjectName("OrgActionBar");
+    auto* abl = new QHBoxLayout(m_actionBar);
+    abl->setContentsMargins(14, 7, 10, 7);
+    abl->setSpacing(6);
+
+    m_selectedCountLbl = new QLabel("0 selected", m_actionBar);
+    m_selectedCountLbl->setObjectName("OrgSelCount");
+    abl->addWidget(m_selectedCountLbl);
+    abl->addSpacing(4);
+
+    auto makeBarBtn = [&](const QString& txt, const QString& tip, const QString& objName = "OrgBarBtn") {
+        auto* b = new QPushButton(txt, m_actionBar);
+        b->setObjectName(objName);
+        b->setToolTip(tip);
+        b->setIconSize(QSize(14, 14));
+        b->setCursor(Qt::PointingHandCursor);
+        return b;
+    };
+
+    m_rotLeftBtn = makeBarBtn("Rotate left", "Rotate selected left 90°");
+    m_rotRightBtn = makeBarBtn("Rotate right", "Rotate selected right 90°");
+    m_moveLeftBtn = makeBarBtn("Move up", "Move selected page(s) earlier");
+    m_moveRightBtn = makeBarBtn("Move down", "Move selected page(s) later");
+    m_deleteBtn = makeBarBtn("Remove", "Delete selected pages", "OrgBarDangerBtn");
+
+    abl->addWidget(m_rotLeftBtn);
+    abl->addWidget(m_rotRightBtn);
+    abl->addWidget(m_moveLeftBtn);
+    abl->addWidget(m_moveRightBtn);
+    abl->addWidget(m_deleteBtn);
+
+    barRow->addWidget(m_actionBar);
+    barRow->addStretch(1);
+    leftCol->addLayout(barRow);
+
+    body->addLayout(leftCol, 1);
+
+    // Right glass selection & apply panel (fixed width prevents shake)
+    m_rightPanel = new QFrame(this);
+    m_rightPanel->setObjectName("ToolGlassPanel");
+    m_rightPanel->setFixedWidth(276);
+    m_rightPanel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    auto* rl = new QVBoxLayout(m_rightPanel);
+    rl->setContentsMargins(18, 18, 18, 18);
+    rl->setSpacing(12);
+
+    auto* selLbl = new QLabel("Select pages", m_rightPanel);
+    selLbl->setObjectName("ToolFieldLabel");
+    rl->addWidget(selLbl);
+
+    m_selectSeg = new ToolSegmentedControl({"All", "Odd", "Even"}, m_rightPanel);
+    rl->addWidget(m_selectSeg);
+
+    auto* rangeLbl = new QLabel("Custom range", m_rightPanel);
+    rangeLbl->setObjectName("ToolFieldLabel");
+    rl->addWidget(rangeLbl);
+
+    m_rangeSelectEdit = new QLineEdit(m_rightPanel);
+    m_rangeSelectEdit->setObjectName("ToolInput");
+    m_rangeSelectEdit->setPlaceholderText("e.g. 2-5, 8");
+    rl->addWidget(m_rangeSelectEdit);
+
+    m_resultCard = new QFrame(m_rightPanel);
+    m_resultCard->setObjectName("OrgResultCard");
+    auto* rcard = new QVBoxLayout(m_resultCard);
+    rcard->setContentsMargins(14, 12, 14, 12);
+    rcard->setSpacing(2);
+    auto* resCap = new QLabel("Result", m_resultCard);
+    resCap->setObjectName("ToolFieldLabel");
+    m_resultPagesLbl = new QLabel("0 pages", m_resultCard);
+    m_resultPagesLbl->setObjectName("OrgResultVal");
+    rcard->addWidget(resCap);
+    rcard->addWidget(m_resultPagesLbl);
+    rl->addWidget(m_resultCard);
+
+    rl->addStretch(1);
+
+    m_saveBtn = new QPushButton("Apply changes && save as…", m_rightPanel);
+    m_saveBtn->setObjectName("ToolPrimaryBtn");
+    m_saveBtn->setToolTip("Save organized pages as a new PDF file");
+    m_saveBtn->setCursor(Qt::PointingHandCursor);
+    rl->addWidget(m_saveBtn);
+
+    auto* subRow = new QHBoxLayout();
+    subRow->setSpacing(8);
+    m_saveInPlaceBtn = new QPushButton("Save", m_rightPanel);
+    m_saveInPlaceBtn->setObjectName("ToolGhostBtn");
+    m_saveInPlaceBtn->setToolTip("Overwrite original PDF in place (Ctrl+S, asks confirmation)");
+    m_saveInPlaceBtn->setCursor(Qt::PointingHandCursor);
+
+    m_resetBtn = new QPushButton("Reset", m_rightPanel);
+    m_resetBtn->setObjectName("ToolGhostBtn");
+    m_resetBtn->setCursor(Qt::PointingHandCursor);
+
+    subRow->addWidget(m_saveInPlaceBtn, 1);
+    subRow->addWidget(m_resetBtn, 1);
+    rl->addLayout(subRow);
+
+    body->addWidget(m_rightPanel);
+    root->addLayout(body, 1);
+
+    // Connections
+    connect(m_header, &ToolHeaderBar::backClicked, this, &PageOrganizerWidget::backRequested);
+    connect(m_header, &ToolHeaderBar::actionClicked, this, &PageOrganizerWidget::openSourcePdf);
     connect(m_undoBtn, &QPushButton::clicked, this, &PageOrganizerWidget::undo);
     connect(m_redoBtn, &QPushButton::clicked, this, &PageOrganizerWidget::redo);
     connect(m_moveLeftBtn, &QPushButton::clicked, this, [this] { moveSelectedBy(-1); });
@@ -807,7 +839,10 @@ PageOrganizerWidget::PageOrganizerWidget(DocumentManager* docManager, SettingsSe
     });
     connect(m_saveInPlaceBtn, &QPushButton::clicked, this, &PageOrganizerWidget::saveInPlace);
     connect(m_saveBtn, &QPushButton::clicked, this, &PageOrganizerWidget::saveOrganizedPdf);
+    connect(m_selectSeg, &ToolSegmentedControl::currentIndexChanged, this, &PageOrganizerWidget::selectByPreset);
+    connect(m_rangeSelectEdit, &QLineEdit::textEdited, this, &PageOrganizerWidget::selectByRangeText);
 
+    updateSelectionBar();
     applyTheme(m_settings->theme());
 }
 
@@ -828,17 +863,93 @@ void PageOrganizerWidget::setSaveBackFn(std::function<QString(const QString&)> f
 }
 
 void PageOrganizerWidget::applyTheme(AppTheme theme) {
-    const ThemePalette p = ThemeService::paletteFor(theme);
-    m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
-    m_openBtn->setIcon(Icons::get(IconId::FolderOpen, p.accentText, 15));
-    m_undoBtn->setIcon(Icons::get(IconId::Undo, p.textPrimary, 16));
-    m_redoBtn->setIcon(Icons::get(IconId::Redo, p.textPrimary, 16));
-    m_moveLeftBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
-    m_moveRightBtn->setIcon(Icons::get(IconId::ChevronRight, p.textPrimary, 16));
-    m_rotLeftBtn->setIcon(Icons::get(IconId::RotateCcw, p.textPrimary, 16));
-    m_rotRightBtn->setIcon(Icons::get(IconId::RotateCw, p.textPrimary, 16));
-    m_deleteBtn->setIcon(Icons::get(IconId::Trash, p.danger, 16));
-    m_grid->indicatorColor = p.accent;
+    m_theme = theme;
+    // Page Organizer = #A855F7 -> #7C3AED purple
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#A855F7"), QColor("#7C3AED"));
+    const QString borderCss = t.isDark ? "rgba(255,255,255,0.12)" : t.border.name();
+    setStyleSheet(buildToolScreenQss("OrganizerToolScreen", t) + QString(
+        "QPushButton#OrgHeaderIconBtn {"
+        "  background: %1; border: 1px solid %2; border-radius: 10px; padding: 0px;"
+        "  min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px;"
+        "}"
+        "QPushButton#OrgHeaderIconBtn:hover { border-color: %3; background: %4; }"
+        "QListWidget#OrgThumbGrid {"
+        "  background: transparent; border: none; outline: none;"
+        "}"
+        "QListWidget#OrgThumbGrid::item {"
+        "  border-radius: 12px; padding: 8px; border: 2px solid transparent; color: %5;"
+        "}"
+        "QListWidget#OrgThumbGrid::item:hover {"
+        "  background: rgba(168, 85, 247, 0.10); border-color: rgba(168, 85, 247, 0.35);"
+        "}"
+        "QListWidget#OrgThumbGrid::item:selected {"
+        "  background: rgba(168, 85, 247, 0.18); border: 2px solid %3; color: %6;"
+        "}"
+        "QFrame#OrgActionBar {"
+        "  background: %1; border: 1px solid %2; border-radius: 16px;"
+        "}"
+        "QLabel#OrgSelCount { color: %6; font-size: 12.5px; font-weight: 700; background: transparent; padding: 0 4px; }"
+        "QPushButton#OrgBarBtn {"
+        "  background: %7; color: %6; border: 1px solid %2; border-radius: 9px;"
+        "  padding: 6px 12px; font-size: 12px; font-weight: 500;"
+        "}"
+        "QPushButton#OrgBarBtn:hover { border-color: %3; background: %4; }"
+        "QPushButton#OrgBarDangerBtn {"
+        "  background: rgba(239, 68, 68, 0.14); color: #F87171; border: 1px solid rgba(239, 68, 68, 0.35);"
+        "  border-radius: 9px; padding: 6px 12px; font-size: 12px; font-weight: 600;"
+        "}"
+        "QPushButton#OrgBarDangerBtn:hover { background: rgba(239, 68, 68, 0.25); }"
+        "QFrame#OrgResultCard { background: %7; border: 1px solid %2; border-radius: 12px; }"
+        "QLabel#OrgResultVal { color: %6; font-size: 20px; font-weight: 700; background: transparent; }"
+    ).arg(t.panel.name(), borderCss, t.accent.name(), t.panelHover.name(),
+          t.textSecondary.name(), t.textPrimary.name(), t.inputBg.name()));
+
+    m_header->applyTokens(t);
+    m_selectSeg->applyTokens(t);
+    m_undoBtn->setIcon(Icons::get(IconId::Undo, t.textPrimary, 16));
+    m_redoBtn->setIcon(Icons::get(IconId::Redo, t.textPrimary, 16));
+    m_moveLeftBtn->setIcon(Icons::get(IconId::ArrowUp, t.textPrimary, 14));
+    m_moveRightBtn->setIcon(Icons::get(IconId::ArrowDown, t.textPrimary, 14));
+    m_rotLeftBtn->setIcon(Icons::get(IconId::RotateCcw, t.textPrimary, 14));
+    m_rotRightBtn->setIcon(Icons::get(IconId::RotateCw, t.textPrimary, 14));
+    m_deleteBtn->setIcon(Icons::get(IconId::Trash, QColor("#F87171"), 14));
+    m_grid->indicatorColor = t.accent;
+}
+
+void PageOrganizerWidget::selectByPreset(int mode) {
+    if (!m_grid || m_grid->count() == 0) return;
+    m_grid->clearSelection();
+    for (int i = 0; i < m_grid->count(); ++i) {
+        const int oneBased = i + 1;
+        const bool pick = (mode == 0)
+            || (mode == 1 && (oneBased % 2 == 1))
+            || (mode == 2 && (oneBased % 2 == 0));
+        if (pick) {
+            m_grid->item(i)->setSelected(true);
+        }
+    }
+    updateSelectionBar();
+}
+
+void PageOrganizerWidget::selectByRangeText(const QString& text) {
+    if (!m_grid || m_grid->count() == 0) return;
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) return;
+    auto parsed = PageRangeParser::parsePageList(trimmed, m_grid->count());
+    if (parsed.isErr()) return;
+    m_grid->clearSelection();
+    for (int idx : parsed.value()) {
+        if (idx >= 0 && idx < m_grid->count()) {
+            m_grid->item(idx)->setSelected(true);
+        }
+    }
+    updateSelectionBar();
+}
+
+void PageOrganizerWidget::updateSelectionBar() {
+    if (!m_grid || !m_selectedCountLbl) return;
+    const int sel = m_grid->selectedItems().size();
+    m_selectedCountLbl->setText(QString("%1 selected").arg(sel));
 }
 
 void PageOrganizerWidget::dragEnterEvent(QDragEnterEvent* event) {
@@ -941,12 +1052,20 @@ void PageOrganizerWidget::relabelAllPages() {
         if (rot != 0) lbl += QString(" (%1°)").arg(rot);
         item->setText(lbl);
     }
-    if (!m_sourcePath.isEmpty()) {
-        m_statusLabel->setText(
-            QString("%1  ·  %2 page(s) in order  ·  Drag pages or use ◀/▶ to reorder, Ctrl+Click for multi-select")
-                .arg(QFileInfo(m_sourcePath).fileName())
-                .arg(m_grid->count()));
+    const int count = m_grid->count();
+    if (m_resultPagesLbl) {
+        m_resultPagesLbl->setText(QString("%1 page%2").arg(count).arg(count == 1 ? "" : "s"));
     }
+    if (!m_sourcePath.isEmpty()) {
+        if (m_header) {
+            m_header->setFileChip(QString("%1 · %2 page%3")
+                                      .arg(QFileInfo(m_sourcePath).fileName())
+                                      .arg(count)
+                                      .arg(count == 1 ? "" : "s"));
+        }
+        m_statusLabel->setText("Drag pages to reorder · Ctrl+Click for multi-select · Double-click to preview");
+    }
+    updateSelectionBar();
 }
 
 void PageOrganizerWidget::rebuildGridFromOriginal() {
@@ -971,17 +1090,21 @@ void PageOrganizerWidget::rebuildGridFromOriginal() {
 
     const QString path = m_sourcePath;
     const int count = m_origPageCount;
-    (void)QtConcurrent::run([this, path, count]() {
+    const uint64_t gen = ++m_thumbGen;
+    m_thumbFuture = QtConcurrent::run([this, path, count, gen]() {
         auto* engine = m_docManager->renderEngine();
         auto openRes = engine->openDocument(path);
         if (openRes.isErr()) return;
         const uint64_t id = openRes.value().docId;
         for (int i = 0; i < count; ++i) {
+            if (m_thumbGen.load(std::memory_order_relaxed) != gen) {
+                break;
+            }
             auto imgRes = engine->renderPage(id, i, 0.24, ReadingMode::Light);
             if (imgRes.isOk()) {
                 QImage img = std::move(imgRes).value();
-                QMetaObject::invokeMethod(this, [this, path, i, img = std::move(img)]() {
-                    if (m_sourcePath != path) return;
+                QMetaObject::invokeMethod(this, [this, path, gen, i, img = std::move(img)]() {
+                    if (m_thumbGen.load(std::memory_order_relaxed) != gen || m_sourcePath != path) return;
                     m_thumbCache.insert(i, img);
                     for (int row = 0; row < m_grid->count(); ++row) {
                         auto* item = m_grid->item(row);
@@ -1171,6 +1294,13 @@ void PageOrganizerWidget::saveInPlace() {
 
     if (isOpen && m_closeOpenFileFn) {
         m_closeOpenFileFn(m_sourcePath);
+    }
+
+    // Stop any running background thumbnail loop and wait for it to close its file handle
+    // so Windows allows replacing the file immediately on the first Save click.
+    ++m_thumbGen;
+    if (m_thumbFuture.isRunning()) {
+        m_thumbFuture.waitForFinished();
     }
 
     QVector<PageSpec> specs;

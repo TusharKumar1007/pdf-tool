@@ -8,6 +8,7 @@
 #include <QDialog>
 #include <QFontMetricsF>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -19,6 +20,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QToolTip>
@@ -257,7 +259,9 @@ void PdfViewport::setSearchMatches(const QVector<SearchMatch>& matches, int acti
 
 double PdfViewport::effectiveRenderScaleForZoom(double pageZoom) const {
     const double dpr = viewport()->devicePixelRatioF();
-    return pageZoom * (96.0 / 72.0) * dpr;
+    // Cap effective render scale at 3.0x to prevent single-page bitmap RAM spikes
+    // (e.g. 400% zoom on a 200% DPI screen would otherwise allocate ~160 MB for one page).
+    return std::min(pageZoom * (96.0 / 72.0) * dpr, 3.0);
 }
 
 int PdfViewport::renderScaleKeyForZoom(double pageZoom) const {
@@ -976,8 +980,52 @@ void PdfViewport::showSelectionMenu(const QPoint& globalPos) {
     }
 
     popup->adjustSize();
-    popup->move(globalPos);
+
+    // Clamp popup inside visible viewport & screen bounds; flip above cursor if near bottom.
+    QRect bounds;
+    if (QScreen* screen = QGuiApplication::screenAt(globalPos)) {
+        bounds = screen->availableGeometry();
+    } else if (QScreen* primary = QGuiApplication::primaryScreen()) {
+        bounds = primary->availableGeometry();
+    }
+    const QRect vpGlobal(viewport()->mapToGlobal(QPoint(0, 0)), viewport()->size());
+    if (bounds.isValid()) {
+        bounds = bounds.intersected(vpGlobal);
+    } else {
+        bounds = vpGlobal;
+    }
+
+    QPoint pos = globalPos;
+    const QSize sz = popup->sizeHint();
+    constexpr int pad = 10;
+    if (pos.y() + sz.height() > bounds.bottom() - pad) {
+        pos.setY(globalPos.y() - sz.height() - 26);
+    }
+    if (pos.x() + sz.width() > bounds.right() - pad) {
+        pos.setX(bounds.right() - sz.width() - pad);
+    }
+    if (pos.x() < bounds.left() + pad) {
+        pos.setX(bounds.left() + pad);
+    }
+    if (pos.y() < bounds.top() + pad) {
+        pos.setY(bounds.top() + pad);
+    }
+
+    popup->installEventFilter(this);
+    popup->move(pos);
     popup->show();
+}
+
+bool PdfViewport::eventFilter(QObject* watched, QEvent* event) {
+    if (watched && watched->objectName() == "SelectionPopupHost" && event->type() == QEvent::Wheel) {
+        auto* we = static_cast<QWheelEvent*>(event);
+        if (auto* popup = qobject_cast<QWidget*>(watched)) {
+            popup->close();
+        }
+        wheelEvent(we);
+        return true;
+    }
+    return QAbstractScrollArea::eventFilter(watched, event);
 }
 
 bool PdfViewport::copySelectedText() {

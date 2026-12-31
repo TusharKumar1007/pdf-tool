@@ -40,9 +40,10 @@ Every stage must be built, tested, benchmarked, documented, and **explicitly app
 - [x] Fluent native printing dialog (`All Pages`, `Current Page`, `Custom Range`, `Orientation`, `Copies`, temp-file cancel safety)
 - [x] Browser-style mouse side-button navigation history & bottom-right output popup (`Show in Folder` + Settings toggle)
 
-## Stage 4 — Document Conversion *(Current — Ready to Plan)*
-- PDF ↔ TXT, PDF ↔ DOCX, PDF ↔ Excel, PPTX → PDF, HTML → PDF
-- Batch conversion with clear formatting-limitation notices
+## Stage 4 — Document Conversion *(Complete — v2.3.0)*
+- [x] PDF ↔ TXT, PDF ↔ DOCX (with multi-line table row merging & image-only page embedding), PDF ↔ Excel (`.xlsx` / `.csv`), PPTX → PDF, HTML → PDF
+- [x] Batch conversion with overwrite confirmation, `OutputPopup` ("Show in Folder" + "Open"), custom format icons, and clear formatting-limitation notices
+- [x] Tools Hub instant search bar & Unicode/emoji filename support across Reader and Converter
 
 ## Stage 5 — OCR & Scanned Documents
 - Offline OCR engine evaluation (Tesseract)

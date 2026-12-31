@@ -52,7 +52,17 @@ enum class IconId {
     Circle,
     LineShape,
     Save,
-    Eraser
+    Eraser,
+    FileTxt,
+    FileDocx,
+    FileXlsx,
+    FilePptx,
+    FileHtml,
+    ConvertSwap,
+    Sparkles,
+    Shield,
+    FilePlus,
+    ListView
 };
 
 /**

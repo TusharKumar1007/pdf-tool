@@ -2,6 +2,8 @@
 
 #include "settings/SettingsService.hpp"
 
+#include <QFrame>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
@@ -25,14 +27,19 @@ signals:
 private:
     SettingsService* m_settings = nullptr;
     AppTheme m_theme = AppTheme::Light;
+
+    QFrame* m_welcomeBanner = nullptr;
+    QFrame* m_openCard = nullptr;
+    QFrame* m_proTipCard = nullptr;
+    QLabel* m_openIconBadge = nullptr;
     QPushButton* m_openBtn = nullptr;
     QPushButton* m_clearBtn = nullptr;
-    QPushButton* m_quickImgBtn = nullptr;
-    QPushButton* m_quickMergeBtn = nullptr;
-    QPushButton* m_quickSplitBtn = nullptr;
-    QPushButton* m_quickOrgBtn = nullptr;
     QLineEdit* m_recentSearchEdit = nullptr;
     QListWidget* m_recentList = nullptr;
+
+    QLabel* m_quickImgIcon = nullptr;
+    QLabel* m_quickMergeIcon = nullptr;
+    QLabel* m_quickOrgIcon = nullptr;
 };
 
 } // namespace pdfstudio

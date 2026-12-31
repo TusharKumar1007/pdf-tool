@@ -107,7 +107,7 @@ const char* svgBodyFor(IconId id) {
         return R"(
             <path d="M6 3.5h8.2L19 8.3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z"
                   stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
-            <path d="M14 3.5v5h5M8.5 13h7M8.5 16.5h4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <path d="M14 3.5v5h5M8.5 13h7M8.5 16.5h4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
         )";
     case IconId::Wrench:
         return R"(
@@ -237,6 +237,63 @@ const char* svgBodyFor(IconId id) {
             <path d="m20 20-9.5-9.5a2.1 2.1 0 0 0-3 0L4 14a2.1 2.1 0 0 0 0 3l3 3h13Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
             <path d="m8.5 11.5 5-5a2.1 2.1 0 0 1 3 0L20 10a2.1 2.1 0 0 1 0 3l-5.5 5.5" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
         )";
+    case IconId::FileTxt:
+        return R"(
+            <path d="M6 3.5h8.2L19 8.3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M14 3.5v5h5M8.5 12h7M8.5 15h7M8.5 18h4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::FileDocx:
+        return R"(
+            <path d="M6 3.5h8.2L19 8.3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M14 3.5v5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <path d="m8.2 12 1.2 5.2 1.6-3.8 1.6 3.8 1.2-5.2" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::FileXlsx:
+        return R"(
+            <path d="M6 3.5h8.2L19 8.3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M14 3.5v5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <rect x="8" y="11" width="8" height="6.5" rx="0.8" stroke="currentColor" stroke-width="1.45" fill="none"/>
+            <path d="M8 14.2h8M12 11v6.5" stroke="currentColor" stroke-width="1.35" fill="none"/>
+        )";
+    case IconId::FilePptx:
+        return R"(
+            <path d="M6 3.5h8.2L19 8.3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M14 3.5v5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <path d="M9.2 17.5v-6.2h2.8a1.9 1.9 0 0 1 0 3.8H9.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::FileHtml:
+        return R"(
+            <path d="M6 3.5h8.2L19 8.3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M14 3.5v5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <path d="m10 12.2-2.2 2.3 2.2 2.3M14 12.2l2.2 2.3-2.2 2.3" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::ConvertSwap:
+        return R"(
+            <path d="M5 8.5h13m0 0-3-3m3 3-3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <path d="M19 15.5H6m0 0 3-3m-3 3 3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::Sparkles:
+        return R"(
+            <path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M18.5 16.5v3M17 18h3M5.5 4v2.5M4.2 5.2h2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        )";
+    case IconId::Shield:
+        return R"(
+            <path d="M12 3 4.5 6.2v5.4c0 4.6 3.2 8.2 7.5 9.4 4.3-1.2 7.5-4.8 7.5-9.4V6.2L12 3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::FilePlus:
+        return R"(
+            <path d="M6 3.5h8.2L19 8.3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M14 3.5v5h5M12 11.5v5M9.5 14h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        )";
+    case IconId::ListView:
+        return R"(
+            <path d="M8.5 7h11M8.5 12h11M8.5 17h11" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+            <circle cx="5" cy="7" r="1.2" fill="currentColor"/>
+            <circle cx="5" cy="12" r="1.2" fill="currentColor"/>
+            <circle cx="5" cy="17" r="1.2" fill="currentColor"/>
+        )";
     }
     return "";
 }
@@ -270,7 +327,10 @@ QIcon Icons::getDual(IconId id, const QColor& normalColor, const QColor& activeC
     QIcon icon;
     icon.addPixmap(renderSvg(id, normalColor, size), QIcon::Normal, QIcon::Off);
     icon.addPixmap(renderSvg(id, activeColor, size), QIcon::Normal, QIcon::On);
+    icon.addPixmap(renderSvg(id, activeColor, size), QIcon::Active, QIcon::Off);
     icon.addPixmap(renderSvg(id, activeColor, size), QIcon::Active, QIcon::On);
+    icon.addPixmap(renderSvg(id, activeColor, size), QIcon::Selected, QIcon::Off);
+    icon.addPixmap(renderSvg(id, activeColor, size), QIcon::Selected, QIcon::On);
     return icon;
 }
 

@@ -1,4 +1,4 @@
-; Inno Setup Script for PDF Studio v2.2.0 (Windows 10 1809+ / Windows 11 x64)
+; Inno Setup Script for PDF Studio v2.4.0 (Windows 10 1809+ / Windows 11 x64)
 ; Output: out\pdf_studio_setup.exe
 ;
 ; Prerequisite: run scripts\package.ps1 first so out\PdfStudio-win64-portable\
@@ -10,7 +10,7 @@
 ; run on a 32-bit OS. See installer_x86_legacy_template.iss for a future x86 build.
 
 #define MyAppName "PDF Studio"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.4.0"
 #define MyAppPublisher "Tushar Kumar"
 #define MyAppExeName "PdfStudio.exe"
 #define SourceDir "..\out\PdfStudio-win64-portable"

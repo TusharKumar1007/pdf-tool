@@ -6,6 +6,7 @@
 #include "ui/PasswordDialog.hpp"
 
 #include <QApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -203,7 +204,13 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     rightLayout->addWidget(m_toast);
 
     m_outputPopup = new OutputPopup(m_settings, this);
-    connect(m_outputPopup, &OutputPopup::openFileRequested, this, &MainWindow::openPdfFile);
+    connect(m_outputPopup, &OutputPopup::openFileRequested, this, [this](const QString& path) {
+        if (QFileInfo(path).suffix().compare("pdf", Qt::CaseInsensitive) == 0) {
+            openPdfFile(path);
+        } else {
+            QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        }
+    });
 
     m_stack = new QStackedWidget(rightContainer);
     m_stack->setMinimumSize(0, 0);
@@ -278,6 +285,9 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
         openPdfFile(path);
         m_outputPopup->showForFile(path, "PDF Created");
     });
+    connect(m_toolsWidget, &ToolsHubWidget::outputFileCreated, this, [this](const QString& path, const QString& subtitle) {
+        m_outputPopup->showForFile(path, subtitle);
+    });
     connect(m_toolsWidget, &ToolsHubWidget::notifyRequested, this, [this](const QString& msg, int lvl) {
         m_toast->showMessage(msg, static_cast<ToastBanner::Level>(lvl), lvl == 3 ? 6500 : 4000);
     });
@@ -327,9 +337,7 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
         m_settings->setLastOpenedDocument(info.filePath);
         m_settings->sync();
         navigateTo(NavPage::Reader);
-        statusBar()->showMessage(QString("Opened %1 (%2 pages)")
-                                     .arg(QFileInfo(info.filePath).fileName())
-                                     .arg(info.pageCount));
+        statusBar()->showMessage("Ready · Offline-first");
     });
     connect(m_docManager, &DocumentManager::documentOpenFailed,
             this, [this, normalizedKey](QString filePath, QString code, QString message) {
@@ -417,6 +425,11 @@ void MainWindow::setupShortcuts() {
     });
     connect(new QShortcut(QKeySequence(Qt::Key_F11), this), &QShortcut::activated,
             this, &MainWindow::toggleFullScreen);
+    connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
+        if (isFullScreen()) {
+            toggleFullScreen();
+        }
+    });
     connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_B), this), &QShortcut::activated,
             this, &MainWindow::toggleSidebar);
     connect(new QShortcut(QKeySequence::Close, this), &QShortcut::activated, this, [this] {
@@ -506,6 +519,7 @@ void MainWindow::openPdfFile(const QString& filePath) {
     if (!key.isEmpty()) {
         m_openingPaths.insert(key);
     }
+    navigateTo(NavPage::Reader);
     statusBar()->showMessage(QString("Opening %1…").arg(QFileInfo(filePath).fileName()));
     m_docManager->openDocumentAsync(filePath);
 }

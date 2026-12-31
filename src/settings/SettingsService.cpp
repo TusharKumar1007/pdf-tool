@@ -74,11 +74,11 @@ void SettingsService::setDefaultOutputFolder(const QString& folder) {
 }
 
 int SettingsService::maxCacheMB() const {
-    return std::clamp(m_settings.value("performance/maxCacheMB", 256).toInt(), 64, 1024);
+    return std::clamp(m_settings.value("performance/maxCacheMB_v2", 64).toInt(), 32, 512);
 }
 
 void SettingsService::setMaxCacheMB(int mb) {
-    m_settings.setValue("performance/maxCacheMB", std::clamp(mb, 64, 1024));
+    m_settings.setValue("performance/maxCacheMB_v2", std::clamp(mb, 32, 512));
 }
 
 bool SettingsService::showOutputPopup() const {

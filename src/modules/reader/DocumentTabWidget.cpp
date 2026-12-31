@@ -164,8 +164,10 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
 
     m_toolsBtn = new QPushButton("  Tools", toolbar);
     m_toolsBtn->setObjectName("ToolbarChip");
+    m_toolsBtn->setCheckable(true);
+    m_toolsBtn->setChecked(false);
     m_toolsBtn->setIconSize(QSize(15, 15));
-    m_toolsBtn->setToolTip("Open this PDF in PDF Tools");
+    m_toolsBtn->setToolTip("Show/hide Tools panel");
     m_toolsBtn->setCursor(Qt::PointingHandCursor);
 
     m_infoBtn = new QPushButton(toolbar);
@@ -271,11 +273,15 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     lpLayout->addWidget(m_leftPanelStack, 1);
 
     m_viewport = new PdfViewport(docManager, splitter);
+    m_toolsPanel = new ReaderToolsPanel(splitter);
+    m_toolsPanel->hide(); // Collapsible right-side panel (toggled by Tools button)
     splitter->addWidget(m_leftPanelHost);
     splitter->addWidget(m_viewport);
+    splitter->addWidget(m_toolsPanel);
     splitter->setStretchFactor(0, 0);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({260, 900});
+    splitter->setStretchFactor(2, 0);
+    splitter->setSizes({260, 880, 236});
     root->addWidget(splitter, 1);
 
     // Initialize viewport, thumbnails, and async outline
@@ -413,40 +419,12 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
 
     connect(m_findBtn, &QPushButton::clicked, this, &DocumentTabWidget::activateSearch);
     connect(m_printBtn, &QPushButton::clicked, this, &DocumentTabWidget::printDocument);
-    connect(m_toolsBtn, &QPushButton::clicked, this, [this] {
-        const ThemePalette p = ThemeService::paletteFor(m_theme);
-        QMenu menu(this);
-        menu.setWindowFlags(menu.windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-        menu.setAttribute(Qt::WA_TranslucentBackground);
-        QAction* mergeAct = menu.addAction(Icons::get(IconId::Merge, p.accent, 16), "Merge PDFs");
-        QAction* splitAct = menu.addAction(Icons::get(IconId::Split, p.accent, 16), "Split PDF");
-        QAction* orgAct = menu.addAction(Icons::get(IconId::Layers, p.accent, 16), "Page Organizer");
-        QAction* imgAct = menu.addAction(Icons::get(IconId::Image, p.accent, 16), "PDF to Images");
-        QAction* compAct = menu.addAction(Icons::get(IconId::FitPage, p.accent, 16), "Compress PDF");
-        QAction* rotAct = menu.addAction(Icons::get(IconId::RotateCw, p.accent, 16), "Rotate && Crop");
-        QAction* metaAct = menu.addAction(Icons::get(IconId::Info, p.accent, 16), "Metadata Editor");
-        QAction* stampAct = menu.addAction(Icons::get(IconId::Palette, p.accent, 16), "Watermark && Numbers");
-        QAction* protAct = menu.addAction(Icons::get(IconId::FilePdf, p.accent, 16), "Protect && Unlock");
-        QAction* chosen = menu.exec(m_toolsBtn->mapToGlobal(QPoint(0, m_toolsBtn->height() + 4)));
-        if (chosen == mergeAct) {
-            emit openInToolRequested(2, m_info.filePath);
-        } else if (chosen == splitAct) {
-            emit openInToolRequested(3, m_info.filePath);
-        } else if (chosen == orgAct) {
-            emit openInToolRequested(4, m_info.filePath);
-        } else if (chosen == imgAct) {
-            emit openInToolRequested(5, m_info.filePath);
-        } else if (chosen == compAct) {
-            emit openInToolRequested(6, m_info.filePath);
-        } else if (chosen == rotAct) {
-            emit openInToolRequested(7, m_info.filePath);
-        } else if (chosen == metaAct) {
-            emit openInToolRequested(8, m_info.filePath);
-        } else if (chosen == stampAct) {
-            emit openInToolRequested(9, m_info.filePath);
-        } else if (chosen == protAct) {
-            emit openInToolRequested(10, m_info.filePath);
-        }
+    connect(m_toolsBtn, &QPushButton::toggled, m_toolsPanel, &QWidget::setVisible);
+    connect(m_toolsPanel, &ReaderToolsPanel::closeRequested, this, [this] {
+        m_toolsBtn->setChecked(false);
+    });
+    connect(m_toolsPanel, &ReaderToolsPanel::toolRequested, this, [this](int toolId) {
+        emit openInToolRequested(toolId, m_info.filePath);
     });
     connect(m_infoBtn, &QPushButton::clicked, this, &DocumentTabWidget::showDocumentInfoDialog);
 
@@ -534,6 +512,7 @@ void DocumentTabWidget::applyTheme(AppTheme theme) {
 
     m_outline->applyTheme(theme);
     m_notesPanel->applyTheme(theme);
+    m_toolsPanel->applyTheme(theme);
     m_annotToolbar->applyTheme(theme);
     m_viewport->setTheme(theme);
     m_searchBar->applyTheme(theme);

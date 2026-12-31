@@ -1,4 +1,4 @@
-; Inno Setup Script for PDF Studio v2.2.0 (32-bit x86 / Qt 5.15.2)
+; Inno Setup Script for PDF Studio v2.4.0 (32-bit x86 / Qt 5.15.2)
 ; Output: out\pdf_studio_x86_setup.exe
 ;
 ; Prerequisite: run scripts\build_x86.ps1 and scripts\package_x86.ps1 first so
@@ -6,7 +6,7 @@
 ; plugins, pdfium.dll, qpdf29.dll, and licenses.
 
 #define MyAppName "PDF Studio"
-#define MyAppVersion "2.2.0"
+#define MyAppVersion "2.4.0"
 #define MyAppPublisher "Tushar Kumar"
 #define MyAppExeName "PdfStudio.exe"
 #define SourceDir "..\out\PdfStudio-win32-portable"

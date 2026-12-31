@@ -18,6 +18,7 @@ struct Error {
 template <typename T>
 class Result {
 public:
+    Result() : m_data(Error{}) {}
     static Result ok(T value) { return Result(std::move(value)); }
     static Result err(Error error) { return Result(std::move(error)); }
     static Result err(QString code, QString message) {

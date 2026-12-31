@@ -2,21 +2,21 @@
 
 #include "services/DocumentManager.hpp"
 #include "settings/SettingsService.hpp"
+#include "ui/ToolTheme.hpp"
 
-#include <QComboBox>
+#include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QRadioButton>
-#include <QSlider>
+#include <QScrollArea>
 #include <QWidget>
 #include <atomic>
 #include <functional>
 
 namespace pdfstudio {
 
-class ExportRoundSlider;
+class PdfToImagesPreviewWidget;
 
 class PdfToImagesWidget : public QWidget {
     Q_OBJECT
@@ -38,13 +38,20 @@ signals:
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void updateModeUi();
+    void updateSummary();
+    void renderPreviewPage(int pageIndex);
+    void updatePreviewSize();
+    void setPreviewZoom(int percent);
     void runExport();
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
+    AppTheme m_theme = AppTheme::Dark;
     std::function<bool(const QString&)> m_isFileOpenFn;
     std::function<QString(const QString&)> m_resolvePdfFn;
     std::atomic<bool> m_cancelFlag{false};
@@ -52,32 +59,34 @@ private:
     QString m_sourcePath;
     QString m_lastOutputDir;
     int m_pageCount = 0;
+    int m_previewPage = 0;
+    int m_previewZoom = 100;
 
-    QPushButton* m_backBtn = nullptr;
-    QPushButton* m_chooseBtn = nullptr;
-    QPushButton* m_browseOutBtn = nullptr;
-    QPushButton* m_exportBtn = nullptr;
-    QPushButton* m_cancelBtn = nullptr;
-    QPushButton* m_openFolderBtn = nullptr;
+    ToolHeaderBar* m_header = nullptr;
+    QScrollArea* m_previewScroll = nullptr;
+    PdfToImagesPreviewWidget* m_preview = nullptr;
+    ToolPreviewBar* m_previewBar = nullptr;
 
-    QLabel* m_fileLabel = nullptr;
-    QLabel* m_hintLabel = nullptr;
-    QLabel* m_previewLabel = nullptr;
-    QLabel* m_qualityLabel = nullptr;
-
-    QRadioButton* m_renderRadio = nullptr;
-    QRadioButton* m_extractRadio = nullptr;
+    QFrame* m_settingsPanel = nullptr;
+    ToolSegmentedControl* m_modeSeg = nullptr;
     QWidget* m_renderOptionsPanel = nullptr;
-
-    QComboBox* m_formatCombo = nullptr;
-    QComboBox* m_dpiCombo = nullptr;
+    ToolSegmentedControl* m_formatSeg = nullptr;
+    ToolSegmentedControl* m_dpiSeg = nullptr;
+    ToolValueSlider* m_qualitySlider = nullptr;
     QLineEdit* m_rangeEdit = nullptr;
-    ExportRoundSlider* m_qualitySlider = nullptr;
-    QWidget* m_qualityRow = nullptr;
 
     QLineEdit* m_prefixEdit = nullptr;
     QLineEdit* m_outputDirEdit = nullptr;
+    QPushButton* m_browseOutBtn = nullptr;
+
+    QFrame* m_summaryCard = nullptr;
+    QLabel* m_summaryTitle = nullptr;
+    QLabel* m_summaryDetail = nullptr;
+
     QProgressBar* m_progressBar = nullptr;
+    QPushButton* m_exportBtn = nullptr;
+    QPushButton* m_cancelBtn = nullptr;
+    QPushButton* m_openFolderBtn = nullptr;
 };
 
 } // namespace pdfstudio

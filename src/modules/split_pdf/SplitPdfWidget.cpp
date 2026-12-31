@@ -1,197 +1,220 @@
 #include "modules/split_pdf/SplitPdfWidget.hpp"
 #include "core/PageRangeParser.hpp"
 #include "engines/pdf/QpdfEngine.hpp"
-#include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFrame>
 #include <QHBoxLayout>
 #include <QMessageBox>
 #include <QMetaObject>
+#include <QMimeData>
+#include <QMouseEvent>
 #include <QPixmap>
+#include <QScrollArea>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrent>
+#include <algorithm>
 
 namespace pdfstudio {
 
+namespace {
+class ClickableModeCard : public QFrame {
+public:
+    ClickableModeCard(const std::function<void()>& onClick, QWidget* parent = nullptr)
+        : QFrame(parent), m_onClick(onClick) {
+        setCursor(Qt::PointingHandCursor);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && m_onClick) {
+            m_onClick();
+            return;
+        }
+        QFrame::mousePressEvent(event);
+    }
+
+private:
+    std::function<void()> m_onClick;
+};
+} // namespace
+
 SplitPdfWidget::SplitPdfWidget(DocumentManager* docManager, SettingsService* settings, QWidget* parent)
     : QWidget(parent), m_docManager(docManager), m_settings(settings) {
+    setObjectName("SplitToolScreen");
+    setAcceptDrops(true);
+
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    auto* header = new QWidget(this);
-    header->setObjectName("Toolbar");
-    header->setFixedHeight(52);
-    auto* hl = new QHBoxLayout(header);
-    hl->setContentsMargins(12, 6, 16, 6);
-    hl->setSpacing(8);
-
-    m_backBtn = new QPushButton("  Tools", header);
-    m_backBtn->setObjectName("ToolbarChip");
-    m_backBtn->setIconSize(QSize(16, 16));
-    m_backBtn->setCursor(Qt::PointingHandCursor);
-
-    auto* title = new QLabel("Split PDF", header);
-    title->setObjectName("SectionTitle");
-
-    m_chooseBtn = new QPushButton("  Choose PDF", header);
-    m_chooseBtn->setObjectName("PrimaryButton");
-    m_chooseBtn->setIconSize(QSize(15, 15));
-    m_chooseBtn->setCursor(Qt::PointingHandCursor);
-
-    hl->addWidget(m_backBtn);
-    hl->addWidget(title);
-    hl->addStretch(1);
-    hl->addWidget(m_chooseBtn);
-    root->addWidget(header);
+    m_header = new ToolHeaderBar("Split PDF", IconId::Split, "Change file", this);
+    root->addWidget(m_header);
 
     auto* body = new QHBoxLayout();
-    body->setContentsMargins(24, 24, 24, 24);
-    body->setSpacing(20);
+    body->setContentsMargins(24, 12, 24, 24);
+    body->setSpacing(24);
 
-    // Left config card
-    auto* cfgCard = new QFrame(this);
-    cfgCard->setObjectName("Card");
-    auto* cl = new QVBoxLayout(cfgCard);
-    cl->setContentsMargins(24, 22, 24, 22);
-    cl->setSpacing(14);
+    // Left scrollable mode cards + output preview
+    auto* leftScroll = new QScrollArea(this);
+    leftScroll->setWidgetResizable(true);
+    leftScroll->setFrameShape(QFrame::NoFrame);
+    leftScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    leftScroll->setStyleSheet("QScrollArea { background: transparent; border: none; }");
 
-    m_fileLabel = new QLabel("No PDF selected — click \"Choose PDF\" to begin.", cfgCard);
-    m_fileLabel->setObjectName("SectionTitle");
-    m_fileLabel->setWordWrap(true);
-    cl->addWidget(m_fileLabel);
+    auto* leftInner = new QWidget(leftScroll);
+    leftInner->setObjectName("ToolScrollInner");
+    auto* ll = new QVBoxLayout(leftInner);
+    ll->setContentsMargins(0, 0, 4, 0);
+    ll->setSpacing(12);
 
-    auto* modeHeading = new QLabel("SPLIT MODE", cfgCard);
-    modeHeading->setObjectName("SecondaryText");
-    modeHeading->setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.7px; margin-top: 4px;");
-    cl->addWidget(modeHeading);
+    auto makeModeCard = [&](int idx, const QString& title, const QString& sub, QWidget* innerInput) {
+        auto* card = new ClickableModeCard([this, idx] { setMode(idx); }, leftInner);
+        card->setObjectName("SplitModeCard");
+        auto* cl = new QVBoxLayout(card);
+        cl->setContentsMargins(18, 16, 18, 16);
+        cl->setSpacing(8);
 
-    m_extractRadio = new QRadioButton("Extract selected pages into one PDF  (asks for filename)", cfgCard);
-    m_byRangeRadio = new QRadioButton("Split into separate PDFs per range group", cfgCard);
-    m_everyNRadio = new QRadioButton("Split every N pages", cfgCard);
-    m_extractRadio->setChecked(true);
+        auto* t = new QLabel(title, card);
+        t->setObjectName("SplitCardTitle");
+        auto* s = new QLabel(sub, card);
+        s->setObjectName("ToolFieldLabel");
+        cl->addWidget(t);
+        cl->addWidget(s);
+        cl->addWidget(innerInput);
 
-    cl->addWidget(m_extractRadio);
-    cl->addWidget(m_byRangeRadio);
+        m_modeCards.append(card);
+        return card;
+    };
 
-    auto* rangeRow = new QHBoxLayout();
-    rangeRow->setContentsMargins(26, 0, 0, 0);
-    rangeRow->setSpacing(10);
-    auto* rangeLbl = new QLabel("Pages:", cfgCard);
-    rangeLbl->setObjectName("SecondaryText");
-    m_rangeEdit = new QLineEdit(cfgCard);
-    m_rangeEdit->setPlaceholderText("Example: 1-3, 5, 8-10");
-    rangeRow->addWidget(rangeLbl);
-    rangeRow->addWidget(m_rangeEdit, 1);
-    cl->addLayout(rangeRow);
+    m_extractRangeEdit = new QLineEdit(leftInner);
+    m_extractRangeEdit->setObjectName("ToolInput");
+    m_extractRangeEdit->setPlaceholderText("Example: 1-3, 5, 8-10");
+    ll->addWidget(makeModeCard(
+        0, "Extract pages", "Save selected pages into a single PDF (asks for filename).", m_extractRangeEdit));
 
-    auto* nRow = new QHBoxLayout();
-    nRow->setSpacing(12);
-    nRow->addWidget(m_everyNRadio);
-    m_everyNSpin = new QSpinBox(cfgCard);
+    m_groupRangeEdit = new QLineEdit(leftInner);
+    m_groupRangeEdit->setObjectName("ToolInput");
+    m_groupRangeEdit->setPlaceholderText("Example: 1-3, 4-6, 7-10");
+    ll->addWidget(makeModeCard(
+        1, "Split by range groups", "Creates one separate PDF per comma-separated range.", m_groupRangeEdit));
+
+    m_everyNSpin = new QSpinBox(leftInner);
+    m_everyNSpin->setObjectName("ToolInput");
     m_everyNSpin->setRange(1, 10000);
     m_everyNSpin->setValue(1);
-    m_everyNSpin->setMinimumWidth(116);
-    m_everyNSpin->setSuffix(" page(s)");
-    nRow->addWidget(m_everyNSpin);
-    nRow->addStretch(1);
-    cl->addLayout(nRow);
+    m_everyNSpin->setSuffix(" page(s) per file");
+    ll->addWidget(makeModeCard(
+        2, "Split every N pages", "Creates sequential equal-sized PDF parts.", m_everyNSpin));
 
-    // Multi-file output settings (shown for Split by Range / Split every N)
-    m_multiOutPanel = new QWidget(cfgCard);
-    m_multiOutPanel->setStyleSheet("background: transparent;");
-    auto* ml = new QVBoxLayout(m_multiOutPanel);
-    ml->setContentsMargins(0, 8, 0, 0);
+    // Multi-file output naming card (shown for modes 1 & 2)
+    m_multiOutCard = new QFrame(leftInner);
+    m_multiOutCard->setObjectName("ToolGlassPanel");
+    auto* ml = new QVBoxLayout(m_multiOutCard);
+    ml->setContentsMargins(18, 16, 18, 16);
     ml->setSpacing(10);
 
-    auto* outHeading = new QLabel("OUTPUT NAMING & FOLDER", m_multiOutPanel);
-    outHeading->setObjectName("SecondaryText");
-    outHeading->setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.7px;");
-    ml->addWidget(outHeading);
+    auto* pfxLbl = new QLabel("Filename prefix", m_multiOutCard);
+    pfxLbl->setObjectName("ToolFieldLabel");
+    m_prefixEdit = new QLineEdit(m_multiOutCard);
+    m_prefixEdit->setObjectName("ToolInput");
+    m_prefixEdit->setPlaceholderText("e.g. report → report_part01.pdf");
 
-    auto* prefixRow = new QHBoxLayout();
-    prefixRow->setSpacing(10);
-    auto* pfxLbl = new QLabel("Filename prefix:", m_multiOutPanel);
-    pfxLbl->setFixedWidth(104);
-    m_prefixEdit = new QLineEdit(m_multiOutPanel);
-    m_prefixEdit->setPlaceholderText("e.g. report  →  report_part01.pdf, report_part02.pdf");
-    prefixRow->addWidget(pfxLbl);
-    prefixRow->addWidget(m_prefixEdit, 1);
-    ml->addLayout(prefixRow);
-
-    auto* outRow = new QHBoxLayout();
-    outRow->setSpacing(10);
-    auto* dirLbl = new QLabel("Output folder:", m_multiOutPanel);
-    dirLbl->setFixedWidth(104);
-    m_outputDirEdit = new QLineEdit(m_settings->defaultOutputFolder(), m_multiOutPanel);
-    m_browseOutBtn = new QPushButton("Browse…", m_multiOutPanel);
-    m_browseOutBtn->setObjectName("SecondaryButton");
-    m_browseOutBtn->setMinimumWidth(96);
+    auto* dirLbl = new QLabel("Output folder", m_multiOutCard);
+    dirLbl->setObjectName("ToolFieldLabel");
+    auto* dirRow = new QHBoxLayout();
+    dirRow->setSpacing(8);
+    m_outputDirEdit = new QLineEdit(m_settings->defaultOutputFolder(), m_multiOutCard);
+    m_outputDirEdit->setObjectName("ToolInput");
+    m_browseOutBtn = new QPushButton(m_multiOutCard);
+    m_browseOutBtn->setObjectName("ToolGhostBtn");
+    m_browseOutBtn->setFixedSize(40, 40);
+    m_browseOutBtn->setIconSize(QSize(16, 16));
+    m_browseOutBtn->setToolTip("Choose output folder");
+    m_browseOutBtn->setStyleSheet("padding: 0px; min-width: 40px; max-width: 40px;");
     m_browseOutBtn->setCursor(Qt::PointingHandCursor);
-    outRow->addWidget(dirLbl);
-    outRow->addWidget(m_outputDirEdit, 1);
-    outRow->addWidget(m_browseOutBtn);
-    ml->addLayout(outRow);
+    dirRow->addWidget(m_outputDirEdit, 1);
+    dirRow->addWidget(m_browseOutBtn);
 
-    cl->addWidget(m_multiOutPanel);
+    ml->addWidget(pfxLbl);
+    ml->addWidget(m_prefixEdit);
+    ml->addWidget(dirLbl);
+    ml->addLayout(dirRow);
+    ll->addWidget(m_multiOutCard);
 
-    m_outputHint = new QLabel("", cfgCard);
-    m_outputHint->setObjectName("SecondaryText");
-    m_outputHint->setStyleSheet("font-size: 12px;");
+    // Live output preview card
+    m_outputPreviewCard = new QFrame(leftInner);
+    m_outputPreviewCard->setObjectName("SplitPreviewCard");
+    auto* opl = new QVBoxLayout(m_outputPreviewCard);
+    opl->setContentsMargins(18, 14, 18, 14);
+    opl->setSpacing(4);
+    m_outputPreviewTitle = new QLabel("Output preview", m_outputPreviewCard);
+    m_outputPreviewTitle->setObjectName("SplitCardTitle");
+    m_outputPreviewBody = new QLabel("Choose a PDF and enter a range to preview output files.", m_outputPreviewCard);
+    m_outputPreviewBody->setObjectName("ToolFieldLabel");
+    m_outputPreviewBody->setWordWrap(true);
+    opl->addWidget(m_outputPreviewTitle);
+    opl->addWidget(m_outputPreviewBody);
+    ll->addWidget(m_outputPreviewCard);
+
+    ll->addStretch(1);
+    leftScroll->setWidget(leftInner);
+    body->addWidget(leftScroll, 3);
+
+    // Right glass preview & action panel (fixed width prevents shake)
+    m_rightPanel = new QFrame(this);
+    m_rightPanel->setObjectName("ToolGlassPanel");
+    m_rightPanel->setFixedWidth(308);
+    m_rightPanel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    auto* pl = new QVBoxLayout(m_rightPanel);
+    pl->setContentsMargins(20, 20, 20, 20);
+    pl->setSpacing(12);
+
+    m_previewLabel = new QLabel("Choose or drop a PDF to preview.", m_rightPanel);
+    m_previewLabel->setObjectName("ToolFieldLabel");
+    m_previewLabel->setAlignment(Qt::AlignCenter);
+    m_previewLabel->setWordWrap(true);
+    m_previewLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+    pl->addWidget(m_previewLabel, 1);
+
+    m_outputHint = new QLabel(m_rightPanel);
+    m_outputHint->setObjectName("ToolFieldLabel");
     m_outputHint->setWordWrap(true);
-    cl->addWidget(m_outputHint);
+    pl->addWidget(m_outputHint);
 
-    cl->addStretch(1);
-
-    m_progressBar = new QProgressBar(cfgCard);
+    m_progressBar = new QProgressBar(m_rightPanel);
     m_progressBar->setRange(0, 100);
     m_progressBar->hide();
-    cl->addWidget(m_progressBar);
+    pl->addWidget(m_progressBar);
 
-    m_splitBtn = new QPushButton("Extract Pages…", cfgCard);
-    m_splitBtn->setObjectName("PrimaryButton");
-    m_splitBtn->setMinimumHeight(42);
+    m_splitBtn = new QPushButton("Extract pages…", m_rightPanel);
+    m_splitBtn->setObjectName("ToolPrimaryBtn");
     m_splitBtn->setCursor(Qt::PointingHandCursor);
-    cl->addWidget(m_splitBtn);
+    pl->addWidget(m_splitBtn);
 
-    body->addWidget(cfgCard, 3);
-
-    // Right preview card
-    auto* prevCard = new QFrame(this);
-    prevCard->setObjectName("Card");
-    prevCard->setMinimumWidth(180);
-    prevCard->setMaximumWidth(300);
-    auto* pl = new QVBoxLayout(prevCard);
-    pl->setContentsMargins(18, 18, 18, 18);
-    pl->setSpacing(10);
-    auto* pt = new QLabel("First Page Preview", prevCard);
-    pt->setObjectName("SectionTitle");
-    m_previewLabel = new QLabel("Select a PDF to preview.", prevCard);
-    m_previewLabel->setObjectName("SecondaryText");
-    m_previewLabel->setAlignment(Qt::AlignCenter);
-    pl->addWidget(pt);
-    pl->addWidget(m_previewLabel, 1);
-    body->addWidget(prevCard);
-
+    body->addWidget(m_rightPanel);
     root->addLayout(body, 1);
 
-    connect(m_backBtn, &QPushButton::clicked, this, &SplitPdfWidget::backRequested);
-    connect(m_chooseBtn, &QPushButton::clicked, this, &SplitPdfWidget::chooseSourcePdf);
-    connect(m_extractRadio, &QRadioButton::toggled, this, &SplitPdfWidget::updateModeUi);
-    connect(m_byRangeRadio, &QRadioButton::toggled, this, &SplitPdfWidget::updateModeUi);
-    connect(m_everyNRadio, &QRadioButton::toggled, this, &SplitPdfWidget::updateModeUi);
+    // Connections
+    connect(m_header, &ToolHeaderBar::backClicked, this, &SplitPdfWidget::backRequested);
+    connect(m_header, &ToolHeaderBar::actionClicked, this, &SplitPdfWidget::chooseSourcePdf);
+    connect(m_extractRangeEdit, &QLineEdit::textChanged, this, &SplitPdfWidget::updateOutputPreview);
+    connect(m_groupRangeEdit, &QLineEdit::textChanged, this, &SplitPdfWidget::updateOutputPreview);
+    connect(m_everyNSpin, qOverload<int>(&QSpinBox::valueChanged), this, &SplitPdfWidget::updateOutputPreview);
+    connect(m_prefixEdit, &QLineEdit::textChanged, this, &SplitPdfWidget::updateOutputPreview);
     connect(m_browseOutBtn, &QPushButton::clicked, this, [this] {
         const QString dir = QFileDialog::getExistingDirectory(this, "Choose Output Folder", m_outputDirEdit->text());
         if (!dir.isEmpty()) m_outputDirEdit->setText(dir);
     });
     connect(m_splitBtn, &QPushButton::clicked, this, &SplitPdfWidget::runSplit);
 
-    updateModeUi();
+    setMode(0);
     applyTheme(m_settings->theme());
 }
 
@@ -203,36 +226,144 @@ void SplitPdfWidget::setPdfResolverFn(std::function<QString(const QString&)> fn)
     m_resolvePdfFn = std::move(fn);
 }
 
-void SplitPdfWidget::applyTheme(AppTheme theme) {
-    const ThemePalette p = ThemeService::paletteFor(theme);
-    m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
-    m_chooseBtn->setIcon(Icons::get(IconId::FolderOpen, p.accentText, 15));
+void SplitPdfWidget::setMode(int mode) {
+    m_mode = std::clamp(mode, 0, 2);
+    m_extractRangeEdit->setVisible(m_mode == 0);
+    m_groupRangeEdit->setVisible(m_mode == 1);
+    m_everyNSpin->setVisible(m_mode == 2);
+    m_multiOutCard->setVisible(m_mode != 0);
+    refreshModeCardStyles();
+    updateOutputPreview();
 }
 
-void SplitPdfWidget::updateModeUi() {
-    const bool isExtract = m_extractRadio->isChecked();
-    const bool isEveryN = m_everyNRadio->isChecked();
-
-    m_rangeEdit->setEnabled(!isEveryN);
-    m_everyNSpin->setEnabled(isEveryN);
-    m_multiOutPanel->setVisible(!isExtract);
-
-    if (isExtract) {
-        m_splitBtn->setText("Extract Pages (Save As…)");
-        m_outputHint->setText("You will be prompted to choose the exact filename and location for the extracted PDF.");
-    } else if (m_byRangeRadio->isChecked()) {
-        m_splitBtn->setText("Split Into Separate PDFs");
-        m_outputHint->setText("Each comma-separated range creates its own PDF named <prefix>_part01.pdf, <prefix>_part02.pdf, …");
-    } else {
-        m_splitBtn->setText("Split Every N Pages");
-        m_outputHint->setText("Creates sequential PDFs named <prefix>_part01.pdf, <prefix>_part02.pdf, … and asks before overwriting.");
+void SplitPdfWidget::refreshModeCardStyles() {
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#22C55E"), QColor("#16A34A"));
+    const QString borderInactive = t.isDark ? "rgba(255,255,255,0.10)" : t.border.name();
+    for (int i = 0; i < m_modeCards.size(); ++i) {
+        const bool active = (i == m_mode);
+        const QString bg = active
+            ? (t.isDark ? "rgba(34, 197, 94, 0.14)" : "rgba(34, 197, 94, 0.08)")
+            : t.panel.name();
+        m_modeCards[i]->setStyleSheet(QString(
+            "QFrame#SplitModeCard { background: %1; border: %2 solid %3; border-radius: 16px; }"
+            "QFrame#SplitModeCard:hover { border-color: #22C55E; }"
+            "QLabel#SplitCardTitle { color: %4; font-size: 13.5px; font-weight: 700; background: transparent; }"
+        ).arg(bg, active ? "1.6px" : "1px", active ? "#22C55E" : borderInactive, t.textPrimary.name()));
     }
+}
+
+void SplitPdfWidget::applyTheme(AppTheme theme) {
+    m_theme = theme;
+    // Split PDF = #22C55E -> #16A34A green
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#22C55E"), QColor("#16A34A"));
+    const QString borderCss = t.isDark ? "rgba(255,255,255,0.10)" : t.border.name();
+
+    setStyleSheet(buildToolScreenQss("SplitToolScreen", t) + QString(
+        "QFrame#SplitPreviewCard { background: %1; border: 1px solid %2; border-radius: 14px; }"
+    ).arg(t.inputBg.name(), borderCss));
+
+    m_header->applyTokens(t);
+    m_browseOutBtn->setIcon(Icons::get(IconId::FolderOpen, t.textPrimary, 16));
+    refreshModeCardStyles();
+}
+
+void SplitPdfWidget::dragEnterEvent(QDragEnterEvent* event) {
+    if (!event->mimeData()->hasUrls()) return;
+    for (const QUrl& u : event->mimeData()->urls()) {
+        if (u.isLocalFile() && u.toLocalFile().endsWith(".pdf", Qt::CaseInsensitive)) {
+            event->acceptProposedAction();
+            return;
+        }
+    }
+}
+
+void SplitPdfWidget::dropEvent(QDropEvent* event) {
+    for (const QUrl& u : event->mimeData()->urls()) {
+        if (u.isLocalFile() && u.toLocalFile().endsWith(".pdf", Qt::CaseInsensitive)) {
+            loadSourcePdf(u.toLocalFile());
+            return;
+        }
+    }
+}
+
+void SplitPdfWidget::updateOutputPreview() {
+    if (m_mode == 0) {
+        m_splitBtn->setText("Extract pages…");
+        m_outputHint->setText("You will be prompted to choose the exact filename and location.");
+    } else if (m_mode == 1) {
+        m_splitBtn->setText("Split into separate PDFs");
+        m_outputHint->setText("Each range creates <prefix>_part01.pdf, <prefix>_part02.pdf, …");
+    } else {
+        m_splitBtn->setText("Split every N pages");
+        m_outputHint->setText("Creates sequential PDFs and asks before overwriting.");
+    }
+
+    if (m_sourcePath.isEmpty() || m_pageCount <= 0) {
+        m_outputPreviewTitle->setText("Output preview");
+        m_outputPreviewBody->setText("Choose a PDF to preview output files.");
+        return;
+    }
+
+    const QString prefix = m_prefixEdit->text().trimmed().isEmpty()
+        ? QFileInfo(m_sourcePath).completeBaseName()
+        : m_prefixEdit->text().trimmed();
+
+    if (m_mode == 0) {
+        const QString txt = m_extractRangeEdit->text().trimmed();
+        if (txt.isEmpty()) {
+            m_outputPreviewTitle->setText("1 output PDF");
+            m_outputPreviewBody->setText("Enter page numbers like 1-3, 5, 8-10.");
+            return;
+        }
+        auto res = PageRangeParser::parsePageList(txt, m_pageCount);
+        if (res.isErr()) {
+            m_outputPreviewTitle->setText("Check page range");
+            m_outputPreviewBody->setText(res.error().message);
+        } else {
+            m_outputPreviewTitle->setText(QString("1 PDF · %1 page%2").arg(res.value().size()).arg(res.value().size() == 1 ? "" : "s"));
+            m_outputPreviewBody->setText(QString("%1_extracted.pdf").arg(prefix));
+        }
+        return;
+    }
+
+    QVector<PageRange> ranges;
+    if (m_mode == 1) {
+        const QString txt = m_groupRangeEdit->text().trimmed();
+        if (txt.isEmpty()) {
+            m_outputPreviewTitle->setText("Output preview");
+            m_outputPreviewBody->setText("Enter range groups like 1-3, 4-6, 7-10.");
+            return;
+        }
+        auto res = PageRangeParser::parseRanges(txt, m_pageCount);
+        if (res.isErr()) {
+            m_outputPreviewTitle->setText("Check range groups");
+            m_outputPreviewBody->setText(res.error().message);
+            return;
+        }
+        ranges = std::move(res).value();
+    } else {
+        ranges = PageRangeParser::splitEveryN(m_pageCount, m_everyNSpin->value());
+    }
+
+    QStringList parts;
+    const int previewCap = std::min(6, static_cast<int>(ranges.size()));
+    for (int i = 0; i < previewCap; ++i) {
+        parts.append(QString("%1_part%2.pdf (pp. %3–%4)")
+                         .arg(prefix)
+                         .arg(i + 1, 2, 10, QChar('0'))
+                         .arg(ranges[i].startZeroBased + 1)
+                         .arg(ranges[i].endZeroBased + 1));
+    }
+    if (ranges.size() > previewCap) {
+        parts.append(QString("… +%1 more file(s)").arg(ranges.size() - previewCap));
+    }
+    m_outputPreviewTitle->setText(QString("%1 PDF file%2 will be created").arg(ranges.size()).arg(ranges.size() == 1 ? "" : "s"));
+    m_outputPreviewBody->setText(parts.join("  ·  "));
 }
 
 void SplitPdfWidget::chooseSourcePdf() {
     const QString path = QFileDialog::getOpenFileName(this, "Select PDF to Split", {}, "PDF Files (*.pdf)");
-    if (path.isEmpty()) return;
-    loadSourcePdf(path);
+    if (!path.isEmpty()) loadSourcePdf(path);
 }
 
 void SplitPdfWidget::loadSourcePdf(const QString& rawPath) {
@@ -250,26 +381,32 @@ void SplitPdfWidget::loadSourcePdf(const QString& rawPath) {
     m_sourcePath = path;
     m_pageCount = pcRes.value();
     const QFileInfo fi(path);
-    m_fileLabel->setText(QString("%1  (%2 page%3)")
-                             .arg(fi.fileName())
-                             .arg(m_pageCount)
-                             .arg(m_pageCount == 1 ? "" : "s"));
+    m_header->setFileChip(QString("%1 · %2 page%3")
+                              .arg(fi.fileName())
+                              .arg(m_pageCount)
+                              .arg(m_pageCount == 1 ? "" : "s"));
     m_prefixEdit->setText(fi.completeBaseName());
-    m_previewLabel->setText("Loading preview…");
+    updateOutputPreview();
+
+    if (m_previewLabel->pixmap(Qt::ReturnByValue).isNull()) {
+        m_previewLabel->setText("Loading preview…");
+    }
 
     (void)QtConcurrent::run([this, path]() {
         auto* engine = m_docManager->renderEngine();
         auto openRes = engine->openDocument(path);
         if (openRes.isErr()) return;
         const uint64_t id = openRes.value().docId;
-        auto imgRes = engine->renderPage(id, 0, 0.45, ReadingMode::Light);
+        auto imgRes = engine->renderPage(id, 0, 0.55, ReadingMode::Light);
         engine->closeDocument(id);
         if (imgRes.isOk()) {
             QImage img = std::move(imgRes).value();
-            QMetaObject::invokeMethod(this, [this, img = std::move(img)]() {
+            QMetaObject::invokeMethod(this, [this, path, img = std::move(img)]() {
+                if (m_sourcePath != path) return;
+                const QSize box = m_previewLabel->size().boundedTo(QSize(268, 420)).expandedTo(QSize(180, 240));
                 m_previewLabel->setText({});
                 m_previewLabel->setPixmap(QPixmap::fromImage(img).scaled(
-                    256, 360, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                    box, Qt::KeepAspectRatio, Qt::SmoothTransformation));
             }, Qt::QueuedConnection);
         }
     });
@@ -285,8 +422,8 @@ void SplitPdfWidget::runSplit() {
     struct JobItem { QVector<PageSpec> pages; QString outPath; };
     QVector<JobItem> jobs;
 
-    if (m_extractRadio->isChecked()) {
-        auto listRes = PageRangeParser::parsePageList(m_rangeEdit->text(), m_pageCount);
+    if (m_mode == 0) {
+        auto listRes = PageRangeParser::parsePageList(m_extractRangeEdit->text(), m_pageCount);
         if (listRes.isErr()) {
             emit notifyRequested(listRes.error().message, 2);
             return;
@@ -319,8 +456,8 @@ void SplitPdfWidget::runSplit() {
             : m_prefixEdit->text().trimmed();
 
         QVector<PageRange> ranges;
-        if (m_byRangeRadio->isChecked()) {
-            auto rangesRes = PageRangeParser::parseRanges(m_rangeEdit->text(), m_pageCount);
+        if (m_mode == 1) {
+            auto rangesRes = PageRangeParser::parseRanges(m_groupRangeEdit->text(), m_pageCount);
             if (rangesRes.isErr()) {
                 emit notifyRequested(rangesRes.error().message, 2);
                 return;

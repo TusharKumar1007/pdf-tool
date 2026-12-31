@@ -108,110 +108,74 @@ QString elidedFileName(const QString& name, int maxChars = 24) {
 
 ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
     : QWidget(parent), m_settings(settings) {
+    setObjectName("ImageToPdfScreen");
     setAcceptDrops(true);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // Top tool header bar
-    auto* header = new QWidget(this);
-    header->setObjectName("Toolbar");
-    header->setFixedHeight(52);
-    auto* hl = new QHBoxLayout(header);
-    hl->setContentsMargins(12, 6, 16, 6);
-    hl->setSpacing(8);
+    // Top shared header bar
+    m_header = new ToolHeaderBar("Image to PDF", IconId::Image, "", this);
 
-    m_backBtn = new QPushButton("  Tools", header);
-    m_backBtn->setObjectName("ToolbarChip");
-    m_backBtn->setIconSize(QSize(16, 16));
-    m_backBtn->setCursor(Qt::PointingHandCursor);
+    auto makeHeaderIconBtn = [&](const QString& tip) {
+        auto* b = new QPushButton(m_header);
+        b->setObjectName("ImgHeaderIconBtn");
+        b->setFixedSize(36, 36);
+        b->setIconSize(QSize(16, 16));
+        b->setToolTip(tip);
+        b->setCursor(Qt::PointingHandCursor);
+        return b;
+    };
 
-    auto* title = new QLabel("Image to PDF", header);
-    title->setObjectName("SectionTitle");
+    m_undoBtn = makeHeaderIconBtn("Undo (Ctrl+Z)");
+    m_undoBtn->setEnabled(false);
+    m_redoBtn = makeHeaderIconBtn("Redo (Ctrl+Y)");
+    m_redoBtn->setEnabled(false);
+    m_rotLeftBtn = makeHeaderIconBtn("Rotate left 90°");
+    m_rotRightBtn = makeHeaderIconBtn("Rotate right 90°");
+    m_removeBtn = makeHeaderIconBtn("Remove selected image");
 
-    m_countLabel = new QLabel("0 images", header);
-    m_countLabel->setObjectName("SecondaryText");
+    m_clearBtn = new QPushButton("Clear", m_header);
+    m_clearBtn->setObjectName("ToolGhostBtn");
+    m_clearBtn->setCursor(Qt::PointingHandCursor);
 
-    m_addBtn = new QPushButton("  Add Images", header);
-    m_addBtn->setObjectName("PrimaryButton");
+    m_addBtn = new QPushButton("  Add images", m_header);
+    m_addBtn->setObjectName("ToolPrimaryBtn");
+    m_addBtn->setMinimumHeight(36);
+    m_addBtn->setMaximumHeight(36);
     m_addBtn->setIconSize(QSize(15, 15));
     m_addBtn->setCursor(Qt::PointingHandCursor);
 
-    m_rotLeftBtn = new QPushButton(header);
-    m_rotLeftBtn->setObjectName("IconButton");
-    m_rotLeftBtn->setIconSize(QSize(16, 16));
-    m_rotLeftBtn->setToolTip("Rotate left 90°");
-    m_rotLeftBtn->setCursor(Qt::PointingHandCursor);
+    m_header->addRightWidget(m_undoBtn);
+    m_header->addRightWidget(m_redoBtn);
+    m_header->addRightWidget(m_rotLeftBtn);
+    m_header->addRightWidget(m_rotRightBtn);
+    m_header->addRightWidget(m_removeBtn);
+    m_header->addRightWidget(m_clearBtn);
+    m_header->addRightWidget(m_addBtn);
+    root->addWidget(m_header);
 
-    m_undoBtn = new QPushButton(header);
-    m_undoBtn->setObjectName("IconButton");
-    m_undoBtn->setIconSize(QSize(16, 16));
-    m_undoBtn->setToolTip("Undo (Ctrl+Z)");
-    m_undoBtn->setEnabled(false);
-    m_undoBtn->setCursor(Qt::PointingHandCursor);
-
-    m_redoBtn = new QPushButton(header);
-    m_redoBtn->setObjectName("IconButton");
-    m_redoBtn->setIconSize(QSize(16, 16));
-    m_redoBtn->setToolTip("Redo (Ctrl+Y)");
-    m_redoBtn->setEnabled(false);
-    m_redoBtn->setCursor(Qt::PointingHandCursor);
-
-    m_rotRightBtn = new QPushButton(header);
-    m_rotRightBtn->setObjectName("IconButton");
-    m_rotRightBtn->setIconSize(QSize(16, 16));
-    m_rotRightBtn->setToolTip("Rotate right 90°");
-    m_rotRightBtn->setCursor(Qt::PointingHandCursor);
-
-    m_removeBtn = new QPushButton(header);
-    m_removeBtn->setObjectName("IconButton");
-    m_removeBtn->setIconSize(QSize(16, 16));
-    m_removeBtn->setToolTip("Remove selected image");
-    m_removeBtn->setCursor(Qt::PointingHandCursor);
-
-    m_clearBtn = new QPushButton("  Clear", header);
-    m_clearBtn->setObjectName("ToolbarChip");
-    m_clearBtn->setIconSize(QSize(14, 14));
-    m_clearBtn->setCursor(Qt::PointingHandCursor);
-
-    hl->addWidget(m_backBtn);
-    hl->addWidget(title);
-    hl->addSpacing(8);
-    hl->addWidget(m_countLabel);
-    hl->addStretch(1);
-    hl->addWidget(m_undoBtn);
-    hl->addWidget(m_redoBtn);
-    hl->addWidget(m_rotLeftBtn);
-    hl->addWidget(m_rotRightBtn);
-    hl->addWidget(m_removeBtn);
-    hl->addWidget(m_clearBtn);
-    hl->addSpacing(6);
-    hl->addWidget(m_addBtn);
-    auto* headerScroll = new QScrollArea(this);
-    headerScroll->setWidgetResizable(true);
-    headerScroll->setFrameShape(QFrame::NoFrame);
-    headerScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    headerScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    headerScroll->setFixedHeight(52);
-    headerScroll->setWidget(header);
-    root->addWidget(headerScroll);
-
-    // Body: Left thumbnail queue | Center large preview | Right config panel
+    // Body: Left thumbnail queue | Center live preview | Right glass settings panel
     auto* body = new QHBoxLayout();
-    body->setContentsMargins(16, 16, 16, 16);
-    body->setSpacing(14);
+    body->setContentsMargins(20, 12, 20, 20);
+    body->setSpacing(18);
 
-    auto* leftCol = new QVBoxLayout();
+    m_queuePanel = new QFrame(this);
+    m_queuePanel->setObjectName("ToolGlassPanel");
+    m_queuePanel->setFixedWidth(240);
+    m_queuePanel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    auto* leftCol = new QVBoxLayout(m_queuePanel);
+    leftCol->setContentsMargins(12, 14, 12, 12);
     leftCol->setSpacing(8);
-    auto* queueHint = new QLabel("Drag to reorder pages (or drop images)", this);
-    queueHint->setObjectName("SecondaryText");
-    queueHint->setStyleSheet("font-size: 12px;");
 
-    m_list = new QListWidget(this);
-    m_list->setObjectName("RecentList");
-    m_list->setMinimumWidth(190);
-    m_list->setMaximumWidth(266);
+    auto* queueHint = new QLabel("Drag to reorder pages", m_queuePanel);
+    queueHint->setObjectName("ToolFieldLabel");
+    leftCol->addWidget(queueHint);
+
+    m_list = new QListWidget(m_queuePanel);
+    m_list->setObjectName("ImgQueueList");
+    m_list->setFrameShape(QFrame::NoFrame);
     m_list->setIconSize(QSize(56, 56));
     m_list->setSpacing(4);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -221,116 +185,129 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
     m_list->setDropIndicatorShown(true);
     m_list->setDragDropMode(QAbstractItemView::InternalMove);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
-    leftCol->addWidget(queueHint);
     leftCol->addWidget(m_list, 1);
-    body->addLayout(leftCol);
+    body->addWidget(m_queuePanel);
 
-    // Center: large preview card
-    auto* previewCard = new QFrame(this);
-    previewCard->setObjectName("Card");
-    auto* prevLayout = new QVBoxLayout(previewCard);
-    prevLayout->setContentsMargins(18, 18, 18, 14);
-    prevLayout->setSpacing(10);
+    // Center: live preview column
+    auto* prevCol = new QVBoxLayout();
+    prevCol->setSpacing(10);
 
-    m_previewLabel = new QLabel("Add JPG, PNG, BMP, TIFF, or WEBP images to preview them here.", previewCard);
-    m_previewLabel->setObjectName("SecondaryText");
+    m_previewLabel = new QLabel("Add JPG, PNG, BMP, TIFF, or WEBP images to preview them here.", this);
+    m_previewLabel->setObjectName("ToolFieldLabel");
     m_previewLabel->setAlignment(Qt::AlignCenter);
     m_previewLabel->setMinimumSize(140, 140);
     m_previewLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
 
-    m_metaLabel = new QLabel("", previewCard);
-    m_metaLabel->setObjectName("SecondaryText");
+    m_metaLabel = new QLabel("", this);
+    m_metaLabel->setObjectName("ToolFieldLabel");
     m_metaLabel->setAlignment(Qt::AlignCenter);
     m_metaLabel->setWordWrap(true);
-    m_metaLabel->setStyleSheet("font-size: 12px;");
 
-    prevLayout->addWidget(m_previewLabel, 1);
-    prevLayout->addWidget(m_metaLabel);
-    body->addWidget(previewCard, 1);
+    prevCol->addWidget(m_previewLabel, 1);
+    prevCol->addWidget(m_metaLabel);
+    body->addLayout(prevCol, 1);
 
-    // Right: PDF configuration panel
-    auto* cfgCard = new QFrame(this);
-    cfgCard->setObjectName("Card");
-    cfgCard->setMinimumWidth(256);
-    cfgCard->setMaximumWidth(316);
-    auto* cfgRoot = new QVBoxLayout(cfgCard);
-    cfgRoot->setContentsMargins(20, 20, 20, 20);
-    cfgRoot->setSpacing(14);
+    // Right: scrollable PDF settings glass panel (fixed width prevents shake)
+    m_settingsPanel = new QFrame(this);
+    m_settingsPanel->setObjectName("ToolGlassPanel");
+    m_settingsPanel->setFixedWidth(308);
+    m_settingsPanel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    auto* spOuter = new QVBoxLayout(m_settingsPanel);
+    spOuter->setContentsMargins(0, 0, 0, 0);
+    spOuter->setSpacing(0);
 
-    auto* cfgTitle = new QLabel("PDF Settings", cfgCard);
-    cfgTitle->setObjectName("SectionTitle");
-    cfgRoot->addWidget(cfgTitle);
+    auto* scroll = new QScrollArea(m_settingsPanel);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setStyleSheet("QScrollArea { background: transparent; border: none; }");
 
-    auto* form = new QFormLayout();
-    form->setHorizontalSpacing(12);
-    form->setVerticalSpacing(11);
-    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    auto* inner = new QWidget(scroll);
+    inner->setObjectName("ToolScrollInner");
+    auto* cfgRoot = new QVBoxLayout(inner);
+    cfgRoot->setContentsMargins(18, 18, 18, 12);
+    cfgRoot->setSpacing(10);
 
-    m_pageSizeCombo = new QComboBox(cfgCard);
+    auto addFieldLabel = [](QVBoxLayout* lay, const QString& txt, QWidget* parent) {
+        auto* l = new QLabel(txt, parent);
+        l->setObjectName("ToolFieldLabel");
+        lay->addWidget(l);
+        return l;
+    };
+
+    addFieldLabel(cfgRoot, "Page size", inner);
+    m_pageSizeCombo = new QComboBox(inner);
+    m_pageSizeCombo->setObjectName("ToolInput");
     m_pageSizeCombo->addItems({"A4 (210×297 mm)", "A3 (297×420 mm)", "Letter (8.5×11 in)", "Legal (8.5×14 in)", "Original size"});
-    m_pageSizeCombo->setMinimumWidth(168);
-    form->addRow("Page size:", m_pageSizeCombo);
+    cfgRoot->addWidget(m_pageSizeCombo);
 
-    m_orientCombo = new QComboBox(cfgCard);
+    addFieldLabel(cfgRoot, "Orientation", inner);
+    m_orientCombo = new QComboBox(inner);
+    m_orientCombo->setObjectName("ToolInput");
     m_orientCombo->addItems({"Auto", "Portrait", "Landscape"});
-    form->addRow("Orientation:", m_orientCombo);
+    cfgRoot->addWidget(m_orientCombo);
 
-    m_fitCombo = new QComboBox(cfgCard);
+    addFieldLabel(cfgRoot, "Scaling", inner);
+    m_fitCombo = new QComboBox(inner);
+    m_fitCombo->setObjectName("ToolInput");
     m_fitCombo->addItems({"Fit to page", "Fill page", "Stretch"});
-    form->addRow("Scaling:", m_fitCombo);
+    cfgRoot->addWidget(m_fitCombo);
 
-    m_marginSpin = new QDoubleSpinBox(cfgCard);
+    addFieldLabel(cfgRoot, "Margin", inner);
+    m_marginSpin = new QDoubleSpinBox(inner);
+    m_marginSpin->setObjectName("ToolInput");
     m_marginSpin->setRange(0.0, 60.0);
     m_marginSpin->setSingleStep(2.0);
     m_marginSpin->setDecimals(1);
     m_marginSpin->setValue(10.0);
     m_marginSpin->setSuffix(" mm");
-    form->addRow("Margin:", m_marginSpin);
+    cfgRoot->addWidget(m_marginSpin);
 
-    auto* qRow = new QHBoxLayout();
-    qRow->setSpacing(8);
-    m_qualitySlider = new RoundSlider(Qt::Horizontal, cfgCard);
-    m_qualitySlider->setRange(30, 100);
-    m_qualitySlider->setValue(88);
-    m_qualityLabel = new QLabel("88%", cfgCard);
-    m_qualityLabel->setFixedWidth(38);
-    m_qualityLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    qRow->addWidget(m_qualitySlider, 1);
-    qRow->addWidget(m_qualityLabel);
-    form->addRow("Quality:", qRow);
+    m_qualitySlider = new ToolValueSlider("JPEG quality", 30, 100, 88, "%", inner);
+    cfgRoot->addWidget(m_qualitySlider);
 
-    m_bgColorBtn = new QPushButton("White (#FFFFFF)", cfgCard);
-    m_bgColorBtn->setObjectName("SecondaryButton");
+    addFieldLabel(cfgRoot, "Background", inner);
+    m_bgColorBtn = new QPushButton("White (#FFFFFF)", inner);
+    m_bgColorBtn->setObjectName("ToolGhostBtn");
     m_bgColorBtn->setCursor(Qt::PointingHandCursor);
-    form->addRow("Background:", m_bgColorBtn);
-    cfgRoot->addLayout(form);
+    cfgRoot->addWidget(m_bgColorBtn);
 
-    m_onePerPageCheck = new QCheckBox("One image per PDF page", cfgCard);
+    m_onePerPageCheck = new QCheckBox("One image per PDF page", inner);
     m_onePerPageCheck->setChecked(true);
     cfgRoot->addWidget(m_onePerPageCheck);
 
     cfgRoot->addStretch(1);
+    scroll->setWidget(inner);
+    spOuter->addWidget(scroll, 1);
 
-    m_progressBar = new QProgressBar(cfgCard);
+    // Pinned footer
+    auto* footer = new QWidget(m_settingsPanel);
+    footer->setObjectName("ToolScrollInner");
+    auto* fl = new QVBoxLayout(footer);
+    fl->setContentsMargins(18, 10, 18, 18);
+    fl->setSpacing(8);
+
+    m_progressBar = new QProgressBar(footer);
     m_progressBar->setRange(0, 100);
     m_progressBar->setValue(0);
     m_progressBar->hide();
-    cfgRoot->addWidget(m_progressBar);
+    fl->addWidget(m_progressBar);
 
-    m_convertBtn = new QPushButton("Convert to PDF", cfgCard);
-    m_convertBtn->setObjectName("PrimaryButton");
-    m_convertBtn->setMinimumHeight(42);
+    m_convertBtn = new QPushButton("Convert to PDF", footer);
+    m_convertBtn->setObjectName("ToolPrimaryBtn");
     m_convertBtn->setCursor(Qt::PointingHandCursor);
-    cfgRoot->addWidget(m_convertBtn);
+    fl->addWidget(m_convertBtn);
 
-    m_cancelBtn = new QPushButton("Cancel", cfgCard);
+    m_cancelBtn = new QPushButton("Cancel", footer);
+    m_cancelBtn->setObjectName("ToolGhostBtn");
     m_cancelBtn->hide();
-    cfgRoot->addWidget(m_cancelBtn);
+    fl->addWidget(m_cancelBtn);
 
-    body->addWidget(cfgCard);
+    spOuter->addWidget(footer);
+    body->addWidget(m_settingsPanel);
     root->addLayout(body, 1);
 
-    connect(m_backBtn, &QPushButton::clicked, this, &ImageToPdfWidget::backRequested);
+    connect(m_header, &ToolHeaderBar::backClicked, this, &ImageToPdfWidget::backRequested);
     connect(m_addBtn, &QPushButton::clicked, this, &ImageToPdfWidget::promptAddImages);
     connect(m_undoBtn, &QPushButton::clicked, this, &ImageToPdfWidget::undo);
     connect(m_redoBtn, &QPushButton::clicked, this, &ImageToPdfWidget::redo);
@@ -341,7 +318,7 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
         if (m_list->count() == 0) return;
         const auto before = captureState();
         m_list->clear();
-        m_countLabel->setText("0 images");
+        m_header->setFileChip({});
         commitStateChange(before);
         updatePreview();
     });
@@ -351,10 +328,7 @@ ImageToPdfWidget::ImageToPdfWidget(SettingsService* settings, QWidget* parent)
         updateUndoRedoButtons();
     });
     connect(m_list, &QListWidget::currentRowChanged, this, [this] { updatePreview(); });
-    connect(m_qualitySlider, &QSlider::valueChanged, this, [this](int val) {
-        m_qualityLabel->setText(QString("%1%").arg(val));
-    });
-    connect(m_pageSizeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
+    connect(m_pageSizeCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int idx) {
         const bool isOrig = (static_cast<PageSizePreset>(idx) == PageSizePreset::Original);
         m_orientCombo->setEnabled(!isOrig);
         m_marginSpin->setEnabled(!isOrig);
@@ -398,21 +372,30 @@ void ImageToPdfWidget::promptAddImages() {
 
 void ImageToPdfWidget::applyTheme(AppTheme theme) {
     m_theme = theme;
-    const ThemePalette p = ThemeService::paletteFor(theme);
-    m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
-    m_addBtn->setIcon(Icons::get(IconId::Plus, p.accentText, 15));
-    m_undoBtn->setIcon(Icons::get(IconId::Undo, p.textPrimary, 16));
-    m_redoBtn->setIcon(Icons::get(IconId::Redo, p.textPrimary, 16));
-    m_rotLeftBtn->setIcon(Icons::get(IconId::RotateCcw, p.textPrimary, 16));
-    m_rotRightBtn->setIcon(Icons::get(IconId::RotateCw, p.textPrimary, 16));
-    m_removeBtn->setIcon(Icons::get(IconId::Trash, p.danger, 16));
-    m_clearBtn->setIcon(Icons::get(IconId::Close, p.textSecondary, 14));
-    if (auto* rs = dynamic_cast<RoundSlider*>(m_qualitySlider)) {
-        rs->trackColor = p.border;
-        rs->fillColor = p.accent;
-        rs->thumbBorder = p.surfaceBg;
-        rs->update();
-    }
+    // Image to PDF = #EC4899 pink -> #9333EA purple
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#EC4899"), QColor("#9333EA"));
+    const QString borderCss = t.isDark ? "rgba(255,255,255,0.12)" : t.border.name();
+    setStyleSheet(buildToolScreenQss("ImageToPdfScreen", t) + QString(
+        "QPushButton#ImgHeaderIconBtn {"
+        "  background: %1; border: 1px solid %2; border-radius: 10px; padding: 0px;"
+        "  min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px;"
+        "}"
+        "QPushButton#ImgHeaderIconBtn:hover { border-color: %3; background: %4; }"
+        "QListWidget#ImgQueueList { background: transparent; border: none; outline: none; }"
+        "QListWidget#ImgQueueList::item { border-radius: 10px; padding: 6px; border: 1.5px solid transparent; color: %5; }"
+        "QListWidget#ImgQueueList::item:hover { background: rgba(236, 72, 153, 0.10); border-color: rgba(236, 72, 153, 0.35); }"
+        "QListWidget#ImgQueueList::item:selected { background: rgba(236, 72, 153, 0.18); border-color: %3; color: %6; }"
+    ).arg(t.panel.name(), borderCss, t.accent.name(), t.panelHover.name(),
+          t.textSecondary.name(), t.textPrimary.name()));
+
+    m_header->applyTokens(t);
+    m_qualitySlider->applyTokens(t);
+    m_addBtn->setIcon(Icons::get(IconId::Plus, Qt::white, 15));
+    m_undoBtn->setIcon(Icons::get(IconId::Undo, t.textPrimary, 16));
+    m_redoBtn->setIcon(Icons::get(IconId::Redo, t.textPrimary, 16));
+    m_rotLeftBtn->setIcon(Icons::get(IconId::RotateCcw, t.textPrimary, 16));
+    m_rotRightBtn->setIcon(Icons::get(IconId::RotateCw, t.textPrimary, 16));
+    m_removeBtn->setIcon(Icons::get(IconId::Trash, QColor("#F87171"), 16));
 }
 
 bool ImageToPdfWidget::isSupportedImageFile(const QString& path) {
@@ -519,7 +502,9 @@ void ImageToPdfWidget::restoreState(const ImageListSnapshot& state) {
         m_list->addItem(item);
     }
     m_lastState = captureState();
-    m_countLabel->setText(QString("%1 image%2").arg(m_list->count()).arg(m_list->count() == 1 ? "" : "s"));
+    m_header->setFileChip(m_list->count() > 0
+        ? QString("%1 image%2").arg(m_list->count()).arg(m_list->count() == 1 ? "" : "s")
+        : QString());
     if (m_list->count() > 0) m_list->setCurrentRow(0);
     updateUndoRedoButtons();
     updatePreview();
@@ -576,7 +561,9 @@ void ImageToPdfWidget::addImageFiles(const QStringList& paths) {
     if (skipped > 0) {
         emit notifyRequested(QString("Skipped %1 unsupported or unreadable image(s).").arg(skipped), 2);
     }
-    m_countLabel->setText(QString("%1 image%2").arg(m_list->count()).arg(m_list->count() == 1 ? "" : "s"));
+    m_header->setFileChip(m_list->count() > 0
+        ? QString("%1 image%2").arg(m_list->count()).arg(m_list->count() == 1 ? "" : "s")
+        : QString());
     if (m_list->count() > 0 && m_list->currentRow() < 0) {
         m_list->setCurrentRow(0);
     }
@@ -605,7 +592,9 @@ void ImageToPdfWidget::removeSelected() {
     const auto before = captureState();
     delete m_list->takeItem(row);
     commitStateChange(before);
-    m_countLabel->setText(QString("%1 image%2").arg(m_list->count()).arg(m_list->count() == 1 ? "" : "s"));
+    m_header->setFileChip(m_list->count() > 0
+        ? QString("%1 image%2").arg(m_list->count()).arg(m_list->count() == 1 ? "" : "s")
+        : QString());
     updatePreview();
 }
 

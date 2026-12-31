@@ -73,6 +73,8 @@ ProtectPdfWidget::ProtectPdfWidget(DocumentManager* docManager,
     scroll->setStyleSheet("QScrollArea { background: transparent; }");
 
     auto* scrollContent = new QWidget(scroll);
+    scrollContent->setObjectName("ProtectScrollContent");
+    scrollContent->setStyleSheet("QWidget#ProtectScrollContent { background: transparent; }");
     auto* cl = new QVBoxLayout(scrollContent);
     cl->setContentsMargins(24, 22, 24, 22);
     cl->setSpacing(14);

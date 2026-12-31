@@ -5,86 +5,60 @@
 #include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
-#include <QColorDialog>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
-#include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QMetaObject>
 #include <QMimeData>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QtConcurrent/QtConcurrent>
 #include <algorithm>
 
 namespace pdfstudio {
 
-class StampRoundSlider : public QSlider {
-public:
-    explicit StampRoundSlider(Qt::Orientation orientation, QWidget* parent = nullptr)
-        : QSlider(orientation, parent) {
-        setMinimumHeight(24);
-        setCursor(Qt::PointingHandCursor);
-    }
-
-    QColor trackColor = QColor("#2E323C");
-    QColor fillColor = QColor("#4C8DFF");
-    QColor thumbBorder = QColor("#1D1F24");
-
-protected:
-    void paintEvent(QPaintEvent* /*event*/) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        constexpr qreal kTrackH = 5.0;
-        constexpr qreal kRadius = 7.5;
-        const qreal cy = height() * 0.5;
-        const qreal left = kRadius + 2.0;
-        const qreal right = width() - kRadius - 2.0;
-        const qreal span = std::max<qreal>(1.0, right - left);
-        const qreal t = (maximum() > minimum())
-            ? static_cast<qreal>(value() - minimum()) / static_cast<qreal>(maximum() - minimum())
-            : 0.0;
-        const qreal thumbX = left + t * span;
-
-        p.setPen(Qt::NoPen);
-        p.setBrush(trackColor);
-        p.drawRoundedRect(QRectF(left, cy - kTrackH * 0.5, span, kTrackH), kTrackH * 0.5, kTrackH * 0.5);
-        p.setBrush(fillColor);
-        p.drawRoundedRect(QRectF(left, cy - kTrackH * 0.5, std::max<qreal>(0.0, thumbX - left), kTrackH),
-                          kTrackH * 0.5, kTrackH * 0.5);
-        p.setPen(QPen(thumbBorder, 2.0));
-        p.setBrush(fillColor);
-        p.drawEllipse(QPointF(thumbX, cy), kRadius, kRadius);
-    }
-};
-
 class StampPreviewWidget : public QWidget {
 public:
     explicit StampPreviewWidget(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumSize(180, 260);
+        setMinimumSize(200, 260);
     }
 
     QImage image;
     QSizeF pageSizePt{612.0, 792.0};
-    QColor textColor = QColor("#9AA3B5");
+    QColor textColor = QColor("#94A3B8");
     bool isWatermark = true;
+    int zoomPercent = 100;
+    QSize baseViewportSize;
+
+    QSize computeTargetSize() const {
+        if (image.isNull() || baseViewportSize.width() <= 40 || baseViewportSize.height() <= 40) {
+            return baseViewportSize.expandedTo(QSize(260, 320));
+        }
+        const QSize baseAvail = baseViewportSize - QSize(32, 32);
+        const QSize baseFit = image.size().scaled(baseAvail, Qt::KeepAspectRatio);
+        const QSize zoomed = baseFit * (zoomPercent / 100.0);
+        return (zoomed + QSize(32, 32)).expandedTo(baseViewportSize);
+    }
 
     QString wmText = "CONFIDENTIAL";
     double wmFontSizePt = 48.0;
     double wmAngle = 45.0;
     double wmOpacity = 0.25;
-    QColor wmColor = QColor(180, 40, 40);
+    QColor wmColor = QColor("#B42828");
 
     QString numSample = "Page 1 of 10";
     double numFontSizePt = 10.5;
     double numMarginMm = 12.0;
     PageNumberPosition numPos = PageNumberPosition::BottomCenter;
-    QColor numColor = QColor(50, 55, 65);
+    QColor numColor = QColor("#323741");
 
 protected:
     void paintEvent(QPaintEvent* /*event*/) override {
@@ -94,12 +68,16 @@ protected:
 
         if (image.isNull()) {
             p.setPen(textColor);
-            p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, "Select a PDF to preview.");
+            p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap,
+                       "Choose or drop a PDF to see a live preview.");
             return;
         }
 
         const qreal dpr = devicePixelRatioF();
-        const QSize availLogical = size() - QSize(12, 12);
+        const QSize baseAvail = (baseViewportSize.width() > 40 && baseViewportSize.height() > 40)
+            ? (baseViewportSize - QSize(32, 32))
+            : (size() - QSize(28, 28));
+        const QSize availLogical = baseAvail * (zoomPercent / 100.0);
         if (availLogical.width() <= 0 || availLogical.height() <= 0) return;
 
         const QSize fitLogical = image.size().scaled(availLogical, Qt::KeepAspectRatio);
@@ -107,6 +85,11 @@ protected:
                             (height() - fitLogical.height()) / 2,
                             fitLogical.width(),
                             fitLogical.height());
+
+        // Subtle soft shadow behind white page
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0, 0, 0, 60));
+        p.drawRoundedRect(imgRect.adjusted(-2, 4, 4, 6), 4, 4);
 
         QPixmap pm = QPixmap::fromImage(
             image.scaled(fitLogical * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation));
@@ -161,241 +144,271 @@ StampPdfWidget::StampPdfWidget(DocumentManager* docManager,
                                SettingsService* settings,
                                QWidget* parent)
     : QWidget(parent), m_docManager(docManager), m_settings(settings) {
+    setObjectName("StampPdfScreen");
     setAcceptDrops(true);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    auto* header = new QWidget(this);
-    header->setObjectName("Toolbar");
-    header->setFixedHeight(52);
-    auto* hl = new QHBoxLayout(header);
-    hl->setContentsMargins(14, 6, 14, 6);
-    hl->setSpacing(10);
+    // Shared Header Bar
+    m_header = new ToolHeaderBar("Watermark & Page Numbers", IconId::Shield, "Change file", this);
+    root->addWidget(m_header);
 
-    m_backBtn = new QPushButton(" Tools", header);
-    m_backBtn->setObjectName("ToolbarChip");
-    m_backBtn->setIconSize(QSize(16, 16));
-    m_backBtn->setCursor(Qt::PointingHandCursor);
-
-    auto* title = new QLabel("Watermark & Page Numbers", header);
-    title->setObjectName("SectionTitle");
-    title->setStyleSheet("font-size: 16px; font-weight: 600;");
-
-    m_chooseBtn = new QPushButton("  Choose PDF", header);
-    m_chooseBtn->setObjectName("PrimaryButton");
-    m_chooseBtn->setIconSize(QSize(15, 15));
-    m_chooseBtn->setCursor(Qt::PointingHandCursor);
-
-    hl->addWidget(m_backBtn);
-    hl->addWidget(title);
-    hl->addStretch(1);
-    hl->addWidget(m_chooseBtn);
-    root->addWidget(header);
-
+    // Main split body: centered live preview + right glass settings panel
     auto* body = new QHBoxLayout();
-    body->setContentsMargins(24, 20, 24, 20);
-    body->setSpacing(20);
+    body->setContentsMargins(24, 12, 24, 24);
+    body->setSpacing(24);
 
-    auto* cfgCard = new QFrame(this);
-    cfgCard->setObjectName("Card");
-    auto* cardOuter = new QVBoxLayout(cfgCard);
-    cardOuter->setContentsMargins(0, 0, 0, 0);
+    // Center live preview column
+    auto* prevCol = new QVBoxLayout();
+    prevCol->setSpacing(12);
+    m_previewScroll = new QScrollArea(this);
+    m_previewScroll->setFrameShape(QFrame::NoFrame);
+    m_previewScroll->setAlignment(Qt::AlignCenter);
+    m_previewScroll->setWidgetResizable(false);
+    m_previewScroll->setStyleSheet("QScrollArea { background: transparent; border: none; }"
+                                   "QScrollArea > QWidget > QWidget { background: transparent; }");
+    m_preview = new StampPreviewWidget(m_previewScroll);
+    m_previewScroll->setWidget(m_preview);
+    m_previewScroll->setFocusPolicy(Qt::StrongFocus);
+    m_previewScroll->installEventFilter(this);
+    m_previewScroll->viewport()->installEventFilter(this);
+    prevCol->addWidget(m_previewScroll, 1);
 
-    auto* scroll = new QScrollArea(cfgCard);
+    auto* barRow = new QHBoxLayout();
+    barRow->addStretch(1);
+    m_previewBar = new ToolPreviewBar(this);
+    m_previewBar->setPageState(1, 1);
+    m_previewBar->setZoomPercent(100);
+    barRow->addWidget(m_previewBar);
+    barRow->addStretch(1);
+    prevCol->addLayout(barRow);
+    body->addLayout(prevCol, 1);
+
+    // Right glass settings panel (20px radius, scrollable + pinned primary button)
+    m_settingsPanel = new QFrame(this);
+    m_settingsPanel->setObjectName("ToolGlassPanel");
+    m_settingsPanel->setMinimumWidth(340);
+    m_settingsPanel->setMaximumWidth(390);
+    auto* spOuter = new QVBoxLayout(m_settingsPanel);
+    spOuter->setContentsMargins(0, 0, 0, 0);
+    spOuter->setSpacing(0);
+
+    auto* scroll = new QScrollArea(m_settingsPanel);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setStyleSheet("QScrollArea { background: transparent; }");
+    scroll->setStyleSheet("QScrollArea { background: transparent; border: none; }");
 
-    auto* scrollContent = new QWidget(scroll);
-    auto* cl = new QVBoxLayout(scrollContent);
-    cl->setContentsMargins(24, 22, 24, 22);
-    cl->setSpacing(14);
+    auto* inner = new QWidget(scroll);
+    inner->setObjectName("ToolScrollInner");
+    auto* il = new QVBoxLayout(inner);
+    il->setContentsMargins(20, 20, 20, 14);
+    il->setSpacing(14);
 
-    m_fileLabel = new QLabel("No PDF selected — click \"Choose PDF\" or drop a PDF here.", scrollContent);
-    m_fileLabel->setObjectName("SectionTitle");
-    m_fileLabel->setWordWrap(true);
-    cl->addWidget(m_fileLabel);
+    m_modeSeg = new ToolSegmentedControl({"Watermark", "Page numbers"}, inner);
+    il->addWidget(m_modeSeg);
 
-    auto* modeHeading = new QLabel("STAMP MODE", scrollContent);
-    modeHeading->setObjectName("SecondaryText");
-    modeHeading->setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.6px;");
-    cl->addWidget(modeHeading);
+    auto addFieldLabel = [](QVBoxLayout* lay, const QString& txt, QWidget* parent) {
+        auto* l = new QLabel(txt, parent);
+        l->setObjectName("ToolFieldLabel");
+        lay->addWidget(l);
+        return l;
+    };
 
-    m_watermarkRadio = new QRadioButton("Add text watermark", scrollContent);
-    m_pageNumRadio = new QRadioButton("Add page numbers", scrollContent);
-    m_watermarkRadio->setChecked(true);
-    cl->addWidget(m_watermarkRadio);
-    cl->addWidget(m_pageNumRadio);
+    // --- Watermark controls ---
+    m_wmPanel = new QWidget(inner);
+    m_wmPanel->setObjectName("ToolScrollInner");
+    auto* wl = new QVBoxLayout(m_wmPanel);
+    wl->setContentsMargins(0, 0, 0, 0);
+    wl->setSpacing(12);
 
-    auto* rangeForm = new QFormLayout();
-    rangeForm->setContentsMargins(0, 4, 0, 0);
-    rangeForm->setSpacing(10);
-    rangeForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    m_rangeEdit = new QLineEdit(scrollContent);
-    m_rangeEdit->setPlaceholderText("All pages  (or e.g. 1-3, 5, 8-10)");
-    rangeForm->addRow("Pages:", m_rangeEdit);
-    cl->addLayout(rangeForm);
-
-    // Watermark panel
-    m_wmPanel = new QWidget(scrollContent);
-    auto* wmForm = new QFormLayout(m_wmPanel);
-    wmForm->setContentsMargins(0, 4, 0, 4);
-    wmForm->setSpacing(12);
-    wmForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-
+    addFieldLabel(wl, "Text", m_wmPanel);
     m_wmTextEdit = new QLineEdit("CONFIDENTIAL", m_wmPanel);
-    m_wmSizeSpin = new QDoubleSpinBox(m_wmPanel);
-    m_wmSizeSpin->setRange(10.0, 160.0);
-    m_wmSizeSpin->setSuffix(" pt");
-    m_wmSizeSpin->setValue(48.0);
+    m_wmTextEdit->setObjectName("ToolInput");
+    wl->addWidget(m_wmTextEdit);
 
-    m_wmAngleSpin = new QDoubleSpinBox(m_wmPanel);
-    m_wmAngleSpin->setRange(-90.0, 90.0);
-    m_wmAngleSpin->setSuffix("°");
-    m_wmAngleSpin->setValue(45.0);
+    m_wmSizeSlider = new ToolValueSlider("Font size", 10, 160, 48, " pt", m_wmPanel);
+    m_wmAngleSlider = new ToolValueSlider("Angle", -90, 90, 45, "°", m_wmPanel);
+    m_wmOpacitySlider = new ToolValueSlider("Opacity", 5, 90, 25, "%", m_wmPanel);
+    wl->addWidget(m_wmSizeSlider);
+    wl->addWidget(m_wmAngleSlider);
+    wl->addWidget(m_wmOpacitySlider);
 
-    auto* opRow = new QHBoxLayout();
-    opRow->setSpacing(10);
-    m_wmOpacitySlider = new StampRoundSlider(Qt::Horizontal, m_wmPanel);
-    m_wmOpacitySlider->setRange(5, 90);
-    m_wmOpacitySlider->setValue(25);
-    m_opacityLabel = new QLabel("25%", m_wmPanel);
-    m_opacityLabel->setFixedWidth(40);
-    m_opacityLabel->setStyleSheet("background: transparent; font-weight: 600;");
-    opRow->addWidget(m_wmOpacitySlider, 1);
-    opRow->addWidget(m_opacityLabel);
+    addFieldLabel(wl, "Color", m_wmPanel);
+    m_wmColors = new ToolColorSwatches(
+        {QColor("#B42828"), QColor("#4B5563"), QColor("#2563EB"),
+         QColor("#16A34A"), QColor("#EA580C")},
+        m_watermarkColor,
+        m_wmPanel);
+    wl->addWidget(m_wmColors);
+    il->addWidget(m_wmPanel);
 
-    m_wmColorBtn = new QPushButton(m_watermarkColor.name().toUpper(), m_wmPanel);
-    m_wmColorBtn->setObjectName("SecondaryButton");
-    m_wmColorBtn->setCursor(Qt::PointingHandCursor);
+    // --- Page number controls ---
+    m_numPanel = new QWidget(inner);
+    m_numPanel->setObjectName("ToolScrollInner");
+    auto* nl = new QVBoxLayout(m_numPanel);
+    nl->setContentsMargins(0, 0, 0, 0);
+    nl->setSpacing(12);
 
-    wmForm->addRow("Text:", m_wmTextEdit);
-    wmForm->addRow("Font size:", m_wmSizeSpin);
-    wmForm->addRow("Angle:", m_wmAngleSpin);
-    wmForm->addRow("Opacity:", opRow);
-    wmForm->addRow("Color:", m_wmColorBtn);
-    cl->addWidget(m_wmPanel);
-
-    // Page numbers panel
-    m_numPanel = new QWidget(scrollContent);
-    auto* numForm = new QFormLayout(m_numPanel);
-    numForm->setContentsMargins(0, 4, 0, 4);
-    numForm->setSpacing(12);
-    numForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-
+    addFieldLabel(nl, "Format", m_numPanel);
     m_numFormatCombo = new QComboBox(m_numPanel);
+    m_numFormatCombo->setObjectName("ToolInput");
     m_numFormatCombo->addItems({"1, 2, 3…", "Page 1, Page 2…", "Page 1 of N"});
     m_numFormatCombo->setCurrentIndex(2);
-    m_numFormatCombo->setMinimumWidth(180);
+    nl->addWidget(m_numFormatCombo);
 
-    m_numPosCombo = new QComboBox(m_numPanel);
-    m_numPosCombo->addItems({
-        "Bottom Center", "Bottom Right", "Bottom Left",
-        "Top Center", "Top Right", "Top Left"
-    });
-    m_numPosCombo->setMinimumWidth(180);
+    addFieldLabel(nl, "Position", m_numPanel);
+    auto* posGrid = new QGridLayout();
+    posGrid->setSpacing(6);
+    m_posGroup = new QButtonGroup(this);
+    m_posGroup->setExclusive(true);
+    // Maps to PageNumberPosition: 0=BottomCenter, 1=BottomRight, 2=BottomLeft, 3=TopCenter, 4=TopRight, 5=TopLeft
+    const int gridOrder[2][3] = {{5, 3, 4}, {2, 0, 1}};
+    for (int r = 0; r < 2; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            const int enumIdx = gridOrder[r][c];
+            auto* b = new QPushButton("—", m_numPanel);
+            b->setCheckable(true);
+            b->setChecked(enumIdx == 0);
+            b->setMinimumSize(0, 32);
+            b->setMaximumHeight(32);
+            b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            b->setCursor(Qt::PointingHandCursor);
+            m_posGroup->addButton(b, enumIdx);
+            posGrid->addWidget(b, r, c);
+        }
+    }
+    nl->addLayout(posGrid);
 
+    auto* row3 = new QGridLayout();
+    row3->setHorizontalSpacing(8);
+    row3->setVerticalSpacing(6);
+    auto makeMiniLabel = [&](const QString& txt) {
+        auto* l = new QLabel(txt, m_numPanel);
+        l->setObjectName("ToolFieldLabel");
+        return l;
+    };
     m_numSizeSpin = new QDoubleSpinBox(m_numPanel);
+    m_numSizeSpin->setObjectName("ToolInput");
+    m_numSizeSpin->setMinimumWidth(0);
     m_numSizeSpin->setRange(6.0, 36.0);
     m_numSizeSpin->setSuffix(" pt");
     m_numSizeSpin->setValue(10.5);
 
     m_numMarginSpin = new QDoubleSpinBox(m_numPanel);
+    m_numMarginSpin->setObjectName("ToolInput");
+    m_numMarginSpin->setMinimumWidth(0);
     m_numMarginSpin->setRange(2.0, 40.0);
     m_numMarginSpin->setSuffix(" mm");
     m_numMarginSpin->setValue(12.0);
 
     m_numStartSpin = new QSpinBox(m_numPanel);
+    m_numStartSpin->setObjectName("ToolInput");
+    m_numStartSpin->setMinimumWidth(0);
     m_numStartSpin->setRange(0, 9999);
     m_numStartSpin->setValue(1);
 
-    m_numColorBtn = new QPushButton(m_numberColor.name().toUpper(), m_numPanel);
-    m_numColorBtn->setObjectName("SecondaryButton");
-    m_numColorBtn->setCursor(Qt::PointingHandCursor);
+    row3->addWidget(makeMiniLabel("Font size"), 0, 0);
+    row3->addWidget(makeMiniLabel("Margin"), 0, 1);
+    row3->addWidget(m_numSizeSpin, 1, 0);
+    row3->addWidget(m_numMarginSpin, 1, 1);
+    row3->addWidget(makeMiniLabel("Start at"), 2, 0);
+    row3->addWidget(m_numStartSpin, 3, 0);
+    row3->setColumnStretch(0, 1);
+    row3->setColumnStretch(1, 1);
+    nl->addLayout(row3);
 
-    numForm->addRow("Format:", m_numFormatCombo);
-    numForm->addRow("Position:", m_numPosCombo);
-    numForm->addRow("Font size:", m_numSizeSpin);
-    numForm->addRow("Margin:", m_numMarginSpin);
-    numForm->addRow("Start at:", m_numStartSpin);
-    numForm->addRow("Color:", m_numColorBtn);
-    cl->addWidget(m_numPanel);
+    addFieldLabel(nl, "Color", m_numPanel);
+    m_numColors = new ToolColorSwatches(
+        {QColor("#B42828"), QColor("#323741"), QColor("#2563EB"),
+         QColor("#16A34A"), QColor("#EA580C")},
+        m_numberColor,
+        m_numPanel);
+    nl->addWidget(m_numColors);
+    il->addWidget(m_numPanel);
 
-    cl->addStretch(1);
+    // Shared Pages range input
+    addFieldLabel(il, "Pages", inner);
+    m_rangeEdit = new QLineEdit(inner);
+    m_rangeEdit->setObjectName("ToolInput");
+    m_rangeEdit->setPlaceholderText("All pages (e.g. 1-3, 5, 8-10)");
+    il->addWidget(m_rangeEdit);
 
-    m_progressBar = new QProgressBar(scrollContent);
+    auto* rangeHint = new QLabel("Leave blank to apply to all pages.", inner);
+    rangeHint->setObjectName("ToolFieldLabel");
+    rangeHint->setStyleSheet("font-size: 11px;");
+    il->addWidget(rangeHint);
+
+    il->addStretch(1);
+    scroll->setWidget(inner);
+    spOuter->addWidget(scroll, 1);
+
+    // Pinned bottom action bar
+    auto* footer = new QWidget(m_settingsPanel);
+    footer->setObjectName("ToolScrollInner");
+    auto* fl = new QVBoxLayout(footer);
+    fl->setContentsMargins(20, 10, 20, 20);
+    fl->setSpacing(8);
+
+    m_progressBar = new QProgressBar(footer);
     m_progressBar->setRange(0, 0);
     m_progressBar->hide();
-    cl->addWidget(m_progressBar);
+    fl->addWidget(m_progressBar);
 
-    m_applyBtn = new QPushButton("Apply Watermark (Save As…)", scrollContent);
-    m_applyBtn->setObjectName("PrimaryButton");
-    m_applyBtn->setMinimumHeight(40);
+    m_applyBtn = new QPushButton("Apply watermark && save as…", footer);
+    m_applyBtn->setObjectName("ToolPrimaryBtn");
     m_applyBtn->setCursor(Qt::PointingHandCursor);
-    cl->addWidget(m_applyBtn);
+    fl->addWidget(m_applyBtn);
+    spOuter->addWidget(footer);
 
-    scroll->setWidget(scrollContent);
-    cardOuter->addWidget(scroll);
-    body->addWidget(cfgCard, 3);
-
-    auto* prevCard = new QFrame(this);
-    prevCard->setObjectName("Card");
-    prevCard->setMinimumWidth(200);
-    prevCard->setMaximumWidth(320);
-    auto* pl = new QVBoxLayout(prevCard);
-    pl->setContentsMargins(18, 18, 18, 18);
-    pl->setSpacing(10);
-    auto* pt = new QLabel("Live Preview", prevCard);
-    pt->setObjectName("SectionTitle");
-    m_preview = new StampPreviewWidget(prevCard);
-    pl->addWidget(pt);
-    pl->addWidget(m_preview, 1);
-    body->addWidget(prevCard);
-
+    body->addWidget(m_settingsPanel);
     root->addLayout(body, 1);
 
     // Connections
-    connect(m_backBtn, &QPushButton::clicked, this, &StampPdfWidget::backRequested);
-    connect(m_chooseBtn, &QPushButton::clicked, this, &StampPdfWidget::chooseSourcePdf);
-    connect(m_watermarkRadio, &QRadioButton::toggled, this, &StampPdfWidget::updateModeUi);
-    connect(m_pageNumRadio, &QRadioButton::toggled, this, &StampPdfWidget::updateModeUi);
+    connect(m_header, &ToolHeaderBar::backClicked, this, &StampPdfWidget::backRequested);
+    connect(m_header, &ToolHeaderBar::actionClicked, this, &StampPdfWidget::chooseSourcePdf);
+    connect(m_modeSeg, &ToolSegmentedControl::currentIndexChanged, this, [this](int) { updateModeUi(); });
 
     connect(m_wmTextEdit, &QLineEdit::textChanged, this, &StampPdfWidget::updatePreview);
-    connect(m_wmSizeSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
-    connect(m_wmAngleSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
-    connect(m_wmOpacitySlider, &QSlider::valueChanged, this, [this](int val) {
-        m_opacityLabel->setText(QString("%1%").arg(val));
+    connect(m_wmSizeSlider, &ToolValueSlider::valueChanged, this, [this](int) { updatePreview(); });
+    connect(m_wmAngleSlider, &ToolValueSlider::valueChanged, this, [this](int) { updatePreview(); });
+    connect(m_wmOpacitySlider, &ToolValueSlider::valueChanged, this, [this](int) { updatePreview(); });
+    connect(m_wmColors, &ToolColorSwatches::colorChanged, this, [this](const QColor& c) {
+        m_watermarkColor = c;
         updatePreview();
     });
-    connect(m_wmColorBtn, &QPushButton::clicked, this, [this] {
-        const QColor c = QColorDialog::getColor(m_watermarkColor, this, "Choose Watermark Color");
-        if (c.isValid()) {
-            m_watermarkColor = c;
-            m_wmColorBtn->setText(c.name().toUpper());
-            updatePreview();
-        }
+
+    connect(m_numFormatCombo, qOverload<int>(&QComboBox::currentIndexChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_posGroup, &QButtonGroup::idClicked, this, [this](int id) {
+        m_numPosIndex = id;
+        refreshAccentTheme();
+        updatePreview();
+    });
+    connect(m_numSizeSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_numMarginSpin, qOverload<double>(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_numStartSpin, qOverload<int>(&QSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
+    connect(m_numColors, &ToolColorSwatches::colorChanged, this, [this](const QColor& c) {
+        m_numberColor = c;
+        updatePreview();
     });
 
-    connect(m_numFormatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &StampPdfWidget::updatePreview);
-    connect(m_numPosCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &StampPdfWidget::updatePreview);
-    connect(m_numSizeSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
-    connect(m_numMarginSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
-    connect(m_numStartSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, &StampPdfWidget::updatePreview);
-    connect(m_numColorBtn, &QPushButton::clicked, this, [this] {
-        const QColor c = QColorDialog::getColor(m_numberColor, this, "Choose Page Number Color");
-        if (c.isValid()) {
-            m_numberColor = c;
-            m_numColorBtn->setText(c.name().toUpper());
-            updatePreview();
-        }
+    connect(m_previewBar, &ToolPreviewBar::prevPageRequested, this, [this] {
+        if (m_previewPage > 0) renderPreviewPage(m_previewPage - 1);
+    });
+    connect(m_previewBar, &ToolPreviewBar::nextPageRequested, this, [this] {
+        if (m_previewPage + 1 < m_pageCount) renderPreviewPage(m_previewPage + 1);
+    });
+    connect(m_previewBar, &ToolPreviewBar::zoomOutRequested, this, [this] {
+        setPreviewZoom(m_previewZoom - 15);
+    });
+    connect(m_previewBar, &ToolPreviewBar::zoomInRequested, this, [this] {
+        setPreviewZoom(m_previewZoom + 15);
     });
 
     connect(m_applyBtn, &QPushButton::clicked, this, &StampPdfWidget::runApply);
 
-    m_wmColorBtn->setText(m_watermarkColor.name().toUpper());
     updateModeUi();
     applyTheme(m_settings->theme());
 }
@@ -409,17 +422,45 @@ void StampPdfWidget::setPdfResolverFn(std::function<QString(const QString&)> fn)
 }
 
 void StampPdfWidget::applyTheme(AppTheme theme) {
-    const ThemePalette p = ThemeService::paletteFor(theme);
-    m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
-    m_chooseBtn->setIcon(Icons::get(IconId::FolderOpen, p.accentText, 15));
-    m_preview->textColor = p.textSecondary;
-    m_preview->update();
-    if (m_wmOpacitySlider) {
-        m_wmOpacitySlider->trackColor = p.border;
-        m_wmOpacitySlider->fillColor = p.accent;
-        m_wmOpacitySlider->thumbBorder = p.surfaceBg;
-        m_wmOpacitySlider->update();
+    m_theme = theme;
+    refreshAccentTheme();
+}
+
+void StampPdfWidget::refreshAccentTheme() {
+    const bool isWm = (m_modeSeg->currentIndex() == 0);
+    // Watermark = #E8467C, Page Numbers = #8B5CF6
+    const QColor accent = isWm ? QColor("#E8467C") : QColor("#8B5CF6");
+    const QColor accentEnd = isWm ? QColor("#C0265E") : QColor("#6D28D9");
+    const ToolTokens t = ToolTokens::forTheme(m_theme, accent, accentEnd);
+
+    setStyleSheet(buildToolScreenQss("StampPdfScreen", t));
+    m_header->applyTokens(t);
+    m_modeSeg->applyTokens(t);
+    m_previewBar->applyTokens(t);
+    m_wmSizeSlider->applyTokens(t);
+    m_wmAngleSlider->applyTokens(t);
+    m_wmOpacitySlider->applyTokens(t);
+    m_wmColors->applyTokens(t);
+    m_numColors->applyTokens(t);
+
+    if (m_posGroup) {
+        const QString borderCss = t.isDark ? "rgba(255,255,255,0.10)" : t.border.name();
+        for (auto* ab : m_posGroup->buttons()) {
+            const bool active = ab->isChecked();
+            ab->setStyleSheet(QString(
+                "QPushButton { background: %1; color: %2; border: %3 solid %4; border-radius: 8px;"
+                "  font-weight: 700; padding: 0px; min-width: 0px; }"
+                "QPushButton:hover { border-color: %5; }"
+            ).arg(active ? QString("rgba(%1,%2,%3,0.22)").arg(accent.red()).arg(accent.green()).arg(accent.blue()) : t.inputBg.name(),
+                  active ? accent.name() : t.textSecondary.name(),
+                  active ? "1.5px" : "1px",
+                  active ? accent.name() : borderCss,
+                  accent.name()));
+        }
     }
+
+    m_preview->textColor = t.textSecondary;
+    m_preview->update();
 }
 
 void StampPdfWidget::dragEnterEvent(QDragEnterEvent* event) {
@@ -441,33 +482,123 @@ void StampPdfWidget::dropEvent(QDropEvent* event) {
     }
 }
 
+void StampPdfWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updatePreviewSize();
+}
+
+void StampPdfWidget::setPreviewZoom(int percent) {
+    const int clamped = std::clamp(percent, 50, 200);
+    if (clamped == m_previewZoom) return;
+    m_previewZoom = clamped;
+    if (m_previewBar) m_previewBar->setZoomPercent(m_previewZoom);
+    if (m_preview) {
+        m_preview->zoomPercent = m_previewZoom;
+        updatePreviewSize();
+        m_preview->update();
+    }
+}
+
+void StampPdfWidget::keyPressEvent(QKeyEvent* event) {
+    const QWidget* fw = focusWidget();
+    const bool inTextInput = qobject_cast<const QLineEdit*>(fw)
+        || qobject_cast<const QSpinBox*>(fw)
+        || qobject_cast<const QDoubleSpinBox*>(fw);
+
+    if (!inTextInput && m_pageCount > 1) {
+        if (event->key() == Qt::Key_Left || event->key() == Qt::Key_PageUp) {
+            if (m_previewPage > 0) renderPreviewPage(m_previewPage - 1);
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Right || event->key() == Qt::Key_PageDown) {
+            if (m_previewPage + 1 < m_pageCount) renderPreviewPage(m_previewPage + 1);
+            event->accept();
+            return;
+        }
+    }
+    QWidget::keyPressEvent(event);
+}
+
+bool StampPdfWidget::eventFilter(QObject* watched, QEvent* event) {
+    if (m_previewScroll) {
+        if (watched == m_previewScroll->viewport() && event->type() == QEvent::Wheel) {
+            auto* we = static_cast<QWheelEvent*>(event);
+            if (we->modifiers() & Qt::ControlModifier) {
+                const int delta = we->angleDelta().y();
+                if (delta != 0) {
+                    setPreviewZoom(m_previewZoom + (delta > 0 ? 15 : -15));
+                }
+                return true;
+            }
+        }
+        if ((watched == m_previewScroll || watched == m_previewScroll->viewport())
+            && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+            && m_pageCount > 1) {
+            auto* ke = static_cast<QKeyEvent*>(event);
+            if (ke->key() == Qt::Key_Left || ke->key() == Qt::Key_PageUp) {
+                if (event->type() == QEvent::ShortcutOverride) {
+                    event->accept();
+                } else if (m_previewPage > 0) {
+                    renderPreviewPage(m_previewPage - 1);
+                }
+                return true;
+            }
+            if (ke->key() == Qt::Key_Right || ke->key() == Qt::Key_PageDown) {
+                if (event->type() == QEvent::ShortcutOverride) {
+                    event->accept();
+                } else if (m_previewPage + 1 < m_pageCount) {
+                    renderPreviewPage(m_previewPage + 1);
+                }
+                return true;
+            }
+        }
+        if (watched == m_previewScroll->viewport() && event->type() == QEvent::MouseButtonPress) {
+            m_previewScroll->setFocus(Qt::MouseFocusReason);
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void StampPdfWidget::updatePreviewSize() {
+    if (!m_previewScroll || !m_preview) return;
+    const QSize vp = m_previewScroll->viewport()->size();
+    if (vp.width() > 20 && vp.height() > 20) {
+        m_preview->baseViewportSize = vp;
+        const QSize target = m_preview->computeTargetSize();
+        m_preview->resize(target);
+    }
+}
+
 void StampPdfWidget::updateModeUi() {
-    const bool isWm = m_watermarkRadio->isChecked();
+    const bool isWm = (m_modeSeg->currentIndex() == 0);
     m_wmPanel->setVisible(isWm);
     m_numPanel->setVisible(!isWm);
-    m_applyBtn->setText(isWm ? "Apply Watermark (Save As…)" : "Add Page Numbers (Save As…)");
+    m_applyBtn->setText(isWm ? "Apply watermark && save as…" : "Add page numbers && save as…");
+    refreshAccentTheme();
     updatePreview();
 }
 
 void StampPdfWidget::updatePreview() {
     m_preview->pageSizePt = m_firstPageSizePt;
-    m_preview->isWatermark = m_watermarkRadio->isChecked();
+    m_preview->isWatermark = (m_modeSeg->currentIndex() == 0);
     m_preview->wmText = m_wmTextEdit->text();
-    m_preview->wmFontSizePt = m_wmSizeSpin->value();
-    m_preview->wmAngle = m_wmAngleSpin->value();
+    m_preview->wmFontSizePt = m_wmSizeSlider->value();
+    m_preview->wmAngle = m_wmAngleSlider->value();
     m_preview->wmOpacity = m_wmOpacitySlider->value() / 100.0;
     m_preview->wmColor = m_watermarkColor;
 
     const int startNum = m_numStartSpin->value();
     const int total = std::max(1, m_pageCount);
+    const int curNum = startNum + m_previewPage;
     switch (m_numFormatCombo->currentIndex()) {
-    case 0: m_preview->numSample = QString::number(startNum); break;
-    case 1: m_preview->numSample = QString("Page %1").arg(startNum); break;
-    default: m_preview->numSample = QString("Page %1 of %2").arg(startNum).arg(startNum + total - 1); break;
+    case 0: m_preview->numSample = QString::number(curNum); break;
+    case 1: m_preview->numSample = QString("Page %1").arg(curNum); break;
+    default: m_preview->numSample = QString("Page %1 of %2").arg(curNum).arg(startNum + total - 1); break;
     }
     m_preview->numFontSizePt = m_numSizeSpin->value();
     m_preview->numMarginMm = m_numMarginSpin->value();
-    m_preview->numPos = static_cast<PageNumberPosition>(m_numPosCombo->currentIndex());
+    m_preview->numPos = static_cast<PageNumberPosition>(m_numPosIndex);
     m_preview->numColor = m_numberColor;
     m_preview->update();
 }
@@ -475,6 +606,36 @@ void StampPdfWidget::updatePreview() {
 void StampPdfWidget::chooseSourcePdf() {
     const QString path = QFileDialog::getOpenFileName(this, "Select PDF", {}, "PDF Files (*.pdf)");
     if (!path.isEmpty()) loadSourcePdf(path);
+}
+
+void StampPdfWidget::renderPreviewPage(int pageIndex) {
+    if (m_sourcePath.isEmpty() || pageIndex < 0 || pageIndex >= m_pageCount) return;
+    m_previewPage = pageIndex;
+    m_previewBar->setPageState(pageIndex + 1, m_pageCount);
+    updatePreview();
+
+    const QString path = m_sourcePath;
+    (void)QtConcurrent::run([this, path, pageIndex]() {
+        auto* engine = m_docManager->renderEngine();
+        auto openRes = engine->openDocument(path);
+        if (openRes.isErr()) return;
+        const uint64_t id = openRes.value().docId;
+        const QSizeF sz = (pageIndex < openRes.value().pageSizesPts.size())
+            ? openRes.value().pageSizesPts[pageIndex]
+            : QSizeF(612.0, 792.0);
+        auto imgRes = engine->renderPage(id, pageIndex, 1.0, ReadingMode::Light);
+        engine->closeDocument(id);
+        if (imgRes.isOk()) {
+            QImage img = std::move(imgRes).value();
+            QMetaObject::invokeMethod(this, [this, path, pageIndex, sz, img = std::move(img)]() {
+                if (m_sourcePath != path || m_previewPage != pageIndex) return;
+                if (sz.width() > 10.0 && sz.height() > 10.0) m_firstPageSizePt = sz;
+                m_preview->image = img;
+                updatePreviewSize();
+                updatePreview();
+            }, Qt::QueuedConnection);
+        }
+    });
 }
 
 void StampPdfWidget::loadSourcePdf(const QString& rawPath) {
@@ -490,35 +651,12 @@ void StampPdfWidget::loadSourcePdf(const QString& rawPath) {
 
     m_sourcePath = path;
     m_pageCount = pcRes.value();
-    m_fileLabel->setText(QString("%1  (%2 page%3)")
-                             .arg(QFileInfo(path).fileName())
-                             .arg(m_pageCount)
-                             .arg(m_pageCount == 1 ? "" : "s"));
-    updatePreview();
-
-    (void)QtConcurrent::run([this, path]() {
-        auto* engine = m_docManager->renderEngine();
-        auto openRes = engine->openDocument(path);
-        if (openRes.isErr()) return;
-        const uint64_t id = openRes.value().docId;
-        const QSizeF sz = !openRes.value().pageSizesPts.isEmpty()
-            ? openRes.value().pageSizesPts.first()
-            : QSizeF(612.0, 792.0);
-        // 1.0x gives crisp HiDPI preview (~1.5 MB RAM for one page, freed on switch)
-        auto imgRes = engine->renderPage(id, 0, 1.0, ReadingMode::Light);
-        engine->closeDocument(id);
-        if (imgRes.isOk()) {
-            QImage img = std::move(imgRes).value();
-            QMetaObject::invokeMethod(this, [this, path, sz, img = std::move(img)]() {
-                if (m_sourcePath != path) return;
-                if (sz.width() > 10.0 && sz.height() > 10.0) {
-                    m_firstPageSizePt = sz;
-                }
-                m_preview->image = img;
-                updatePreview();
-            }, Qt::QueuedConnection);
-        }
-    });
+    m_header->setFileChip(QString("%1 · %2 page%3")
+                              .arg(QFileInfo(path).fileName())
+                              .arg(m_pageCount)
+                              .arg(m_pageCount == 1 ? "" : "s"));
+    if (m_previewScroll) m_previewScroll->setFocus(Qt::OtherFocusReason);
+    renderPreviewPage(0);
 }
 
 void StampPdfWidget::runApply() {
@@ -526,7 +664,7 @@ void StampPdfWidget::runApply() {
         emit notifyRequested("Please choose a PDF file first.", 2);
         return;
     }
-    const bool isWm = m_watermarkRadio->isChecked();
+    const bool isWm = (m_modeSeg->currentIndex() == 0);
     if (isWm && m_wmTextEdit->text().trimmed().isEmpty()) {
         emit notifyRequested("Please enter watermark text.", 2);
         return;
@@ -563,15 +701,15 @@ void StampPdfWidget::runApply() {
 
     WatermarkOptions wmOpts;
     wmOpts.text = m_wmTextEdit->text();
-    wmOpts.fontSizePt = m_wmSizeSpin->value();
-    wmOpts.angleDeg = m_wmAngleSpin->value();
+    wmOpts.fontSizePt = m_wmSizeSlider->value();
+    wmOpts.angleDeg = m_wmAngleSlider->value();
     wmOpts.opacity = m_wmOpacitySlider->value() / 100.0;
     wmOpts.color = m_watermarkColor;
     wmOpts.zeroBasedPages = pages;
 
     PageNumberOptions numOpts;
     numOpts.format = static_cast<PageNumberFormat>(m_numFormatCombo->currentIndex());
-    numOpts.position = static_cast<PageNumberPosition>(m_numPosCombo->currentIndex());
+    numOpts.position = static_cast<PageNumberPosition>(m_numPosIndex);
     numOpts.fontSizePt = m_numSizeSpin->value();
     numOpts.marginMm = m_numMarginSpin->value();
     numOpts.startNumber = m_numStartSpin->value();

@@ -2,66 +2,83 @@
 #include "core/PageRangeParser.hpp"
 #include "engines/image/PdfImageExporter.hpp"
 #include "engines/pdf/QpdfEngine.hpp"
-#include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
-#include <QAbstractItemView>
 #include <QDesktopServices>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFormLayout>
-#include <QFrame>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QMetaObject>
 #include <QMimeData>
 #include <QPainter>
 #include <QPixmap>
+#include <QResizeEvent>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <QtConcurrent/QtConcurrent>
+#include <algorithm>
 
 namespace pdfstudio {
 
-class ExportRoundSlider : public QSlider {
+class PdfToImagesPreviewWidget : public QWidget {
 public:
-    explicit ExportRoundSlider(Qt::Orientation orientation, QWidget* parent = nullptr)
-        : QSlider(orientation, parent) {
-        setMinimumHeight(24);
-        setCursor(Qt::PointingHandCursor);
+    explicit PdfToImagesPreviewWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumSize(200, 260);
     }
 
-    QColor trackColor = QColor("#2E323C");
-    QColor fillColor = QColor("#4C8DFF");
-    QColor thumbBorder = QColor("#1D1F24");
+    QImage image;
+    QColor textColor = QColor("#94A3B8");
+    int zoomPercent = 100;
+    QSize baseViewportSize;
+
+    QSize computeTargetSize() const {
+        if (image.isNull() || baseViewportSize.width() <= 40 || baseViewportSize.height() <= 40) {
+            return baseViewportSize.expandedTo(QSize(260, 320));
+        }
+        const QSize baseAvail = baseViewportSize - QSize(32, 32);
+        const QSize baseFit = image.size().scaled(baseAvail, Qt::KeepAspectRatio);
+        const QSize zoomed = baseFit * (zoomPercent / 100.0);
+        return (zoomed + QSize(32, 32)).expandedTo(baseViewportSize);
+    }
 
 protected:
-    void paintEvent(QPaintEvent* /*event*/) override {
+    void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
-        constexpr qreal kTrackH = 5.0;
-        constexpr qreal kRadius = 7.5;
-        const qreal cy = height() * 0.5;
-        const qreal left = kRadius + 2.0;
-        const qreal right = width() - kRadius - 2.0;
-        const qreal span = std::max<qreal>(1.0, right - left);
-        const qreal t = (maximum() > minimum())
-            ? static_cast<qreal>(value() - minimum()) / static_cast<qreal>(maximum() - minimum())
-            : 0.0;
-        const qreal thumbX = left + t * span;
+        p.setRenderHint(QPainter::TextAntialiasing, true);
+
+        if (image.isNull()) {
+            p.setPen(textColor);
+            p.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap,
+                       "Choose or drop a PDF to preview pages before exporting.");
+            return;
+        }
+
+        const qreal dpr = devicePixelRatioF();
+        const QSize baseAvail = (baseViewportSize.width() > 40 && baseViewportSize.height() > 40)
+            ? (baseViewportSize - QSize(32, 32))
+            : (size() - QSize(28, 28));
+        const QSize availLogical = baseAvail * (zoomPercent / 100.0);
+        if (availLogical.width() <= 0 || availLogical.height() <= 0) return;
+
+        const QSize fitLogical = image.size().scaled(availLogical, Qt::KeepAspectRatio);
+        const QRect imgRect((width() - fitLogical.width()) / 2,
+                            (height() - fitLogical.height()) / 2,
+                            fitLogical.width(),
+                            fitLogical.height());
 
         p.setPen(Qt::NoPen);
-        p.setBrush(trackColor);
-        p.drawRoundedRect(QRectF(left, cy - kTrackH * 0.5, span, kTrackH), kTrackH * 0.5, kTrackH * 0.5);
+        p.setBrush(QColor(0, 0, 0, 60));
+        p.drawRoundedRect(imgRect.adjusted(-2, 4, 4, 6), 4, 4);
 
-        p.setBrush(fillColor);
-        p.drawRoundedRect(QRectF(left, cy - kTrackH * 0.5, std::max<qreal>(0.0, thumbX - left), kTrackH),
-                          kTrackH * 0.5, kTrackH * 0.5);
-
-        p.setPen(QPen(thumbBorder, 2.0));
-        p.setBrush(fillColor);
-        p.drawEllipse(QPointF(thumbX, cy), kRadius, kRadius);
+        QPixmap pm = QPixmap::fromImage(
+            image.scaled(fitLogical * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        pm.setDevicePixelRatio(dpr);
+        p.drawPixmap(imgRect, pm);
     }
 };
 
@@ -69,208 +86,193 @@ PdfToImagesWidget::PdfToImagesWidget(DocumentManager* docManager,
                                      SettingsService* settings,
                                      QWidget* parent)
     : QWidget(parent), m_docManager(docManager), m_settings(settings) {
+    setObjectName("PdfToImagesScreen");
     setAcceptDrops(true);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // Header bar
-    auto* header = new QWidget(this);
-    header->setObjectName("Toolbar");
-    header->setFixedHeight(52);
-    auto* hl = new QHBoxLayout(header);
-    hl->setContentsMargins(14, 6, 14, 6);
-    hl->setSpacing(10);
+    m_header = new ToolHeaderBar("PDF to Images", IconId::Image, "Change file", this);
+    root->addWidget(m_header);
 
-    m_backBtn = new QPushButton(" Tools", header);
-    m_backBtn->setObjectName("ToolbarChip");
-    m_backBtn->setIconSize(QSize(16, 16));
-    m_backBtn->setCursor(Qt::PointingHandCursor);
-
-    auto* title = new QLabel("PDF to Images", header);
-    title->setObjectName("SectionTitle");
-    title->setStyleSheet("font-size: 16px; font-weight: 600;");
-
-    m_chooseBtn = new QPushButton("  Choose PDF", header);
-    m_chooseBtn->setObjectName("PrimaryButton");
-    m_chooseBtn->setIconSize(QSize(15, 15));
-    m_chooseBtn->setCursor(Qt::PointingHandCursor);
-
-    hl->addWidget(m_backBtn);
-    hl->addWidget(title);
-    hl->addStretch(1);
-    hl->addWidget(m_chooseBtn);
-    root->addWidget(header);
-
-    // Two-column body
     auto* body = new QHBoxLayout();
-    body->setContentsMargins(24, 20, 24, 20);
-    body->setSpacing(20);
+    body->setContentsMargins(24, 12, 24, 24);
+    body->setSpacing(24);
 
-    // Left config card
-    auto* cfgCard = new QFrame(this);
-    cfgCard->setObjectName("Card");
-    auto* cl = new QVBoxLayout(cfgCard);
-    cl->setContentsMargins(24, 22, 24, 22);
-    cl->setSpacing(14);
+    // Center live preview column
+    auto* prevCol = new QVBoxLayout();
+    prevCol->setSpacing(12);
+    m_previewScroll = new QScrollArea(this);
+    m_previewScroll->setFrameShape(QFrame::NoFrame);
+    m_previewScroll->setAlignment(Qt::AlignCenter);
+    m_previewScroll->setWidgetResizable(false);
+    m_previewScroll->setStyleSheet("QScrollArea { background: transparent; border: none; }"
+                                   "QScrollArea > QWidget > QWidget { background: transparent; }");
+    m_previewScroll->setFocusPolicy(Qt::StrongFocus);
+    m_preview = new PdfToImagesPreviewWidget(m_previewScroll);
+    m_previewScroll->setWidget(m_preview);
+    m_previewScroll->installEventFilter(this);
+    m_previewScroll->viewport()->installEventFilter(this);
+    prevCol->addWidget(m_previewScroll, 1);
 
-    m_fileLabel = new QLabel("No PDF selected — click \"Choose PDF\" or drop a PDF here.", cfgCard);
-    m_fileLabel->setObjectName("SectionTitle");
-    m_fileLabel->setWordWrap(true);
-    cl->addWidget(m_fileLabel);
+    auto* barRow = new QHBoxLayout();
+    barRow->addStretch(1);
+    m_previewBar = new ToolPreviewBar(this);
+    m_previewBar->setPageState(1, 1);
+    m_previewBar->setZoomPercent(100);
+    barRow->addWidget(m_previewBar);
+    barRow->addStretch(1);
+    prevCol->addLayout(barRow);
+    body->addLayout(prevCol, 1);
 
-    auto* modeHeading = new QLabel("EXPORT MODE", cfgCard);
-    modeHeading->setObjectName("SecondaryText");
-    modeHeading->setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.6px;");
-    cl->addWidget(modeHeading);
+    // Right glass settings panel
+    m_settingsPanel = new QFrame(this);
+    m_settingsPanel->setObjectName("ToolGlassPanel");
+    m_settingsPanel->setMinimumWidth(340);
+    m_settingsPanel->setMaximumWidth(390);
+    auto* spOuter = new QVBoxLayout(m_settingsPanel);
+    spOuter->setContentsMargins(0, 0, 0, 0);
+    spOuter->setSpacing(0);
 
-    m_renderRadio = new QRadioButton("Render PDF pages as images (PNG / JPG)", cfgCard);
-    m_extractRadio = new QRadioButton("Extract embedded original images losslessly", cfgCard);
-    m_renderRadio->setChecked(true);
-    cl->addWidget(m_renderRadio);
-    cl->addWidget(m_extractRadio);
+    auto* scroll = new QScrollArea(m_settingsPanel);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setStyleSheet("QScrollArea { background: transparent; border: none; }");
+
+    auto* inner = new QWidget(scroll);
+    inner->setObjectName("ToolScrollInner");
+    auto* il = new QVBoxLayout(inner);
+    il->setContentsMargins(20, 20, 20, 14);
+    il->setSpacing(12);
+
+    auto addFieldLabel = [](QVBoxLayout* lay, const QString& txt, QWidget* parent) {
+        auto* l = new QLabel(txt, parent);
+        l->setObjectName("ToolFieldLabel");
+        lay->addWidget(l);
+        return l;
+    };
+
+    m_modeSeg = new ToolSegmentedControl({"Render pages", "Extract originals"}, inner);
+    il->addWidget(m_modeSeg);
 
     // Render options panel
-    m_renderOptionsPanel = new QWidget(cfgCard);
-    m_renderOptionsPanel->setStyleSheet("background: transparent;");
-    auto* form = new QFormLayout(m_renderOptionsPanel);
-    form->setContentsMargins(22, 10, 0, 8);
-    form->setSpacing(12);
-    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    m_renderOptionsPanel = new QWidget(inner);
+    m_renderOptionsPanel->setObjectName("ToolScrollInner");
+    auto* rl = new QVBoxLayout(m_renderOptionsPanel);
+    rl->setContentsMargins(0, 2, 0, 0);
+    rl->setSpacing(10);
 
-    m_formatCombo = new QComboBox(m_renderOptionsPanel);
-    m_formatCombo->addItems({"PNG (Lossless)", "JPG (Smaller size)"});
-    m_formatCombo->setCursor(Qt::PointingHandCursor);
-    m_formatCombo->view()->setMouseTracking(true);
-    m_formatCombo->view()->setCursor(Qt::PointingHandCursor);
+    addFieldLabel(rl, "Format", m_renderOptionsPanel);
+    m_formatSeg = new ToolSegmentedControl({"PNG · lossless", "JPG"}, m_renderOptionsPanel);
+    rl->addWidget(m_formatSeg);
 
-    m_dpiCombo = new QComboBox(m_renderOptionsPanel);
-    m_dpiCombo->addItem("96 DPI (Screen)", 96);
-    m_dpiCombo->addItem("150 DPI (Balanced)", 150);
-    m_dpiCombo->addItem("300 DPI (High / Print)", 300);
-    m_dpiCombo->setCurrentIndex(1);
-    m_dpiCombo->setCursor(Qt::PointingHandCursor);
-    m_dpiCombo->view()->setMouseTracking(true);
-    m_dpiCombo->view()->setCursor(Qt::PointingHandCursor);
+    addFieldLabel(rl, "Resolution", m_renderOptionsPanel);
+    m_dpiSeg = new ToolSegmentedControl({"96 DPI", "150 DPI", "300 DPI"}, m_renderOptionsPanel);
+    m_dpiSeg->setCurrentIndex(1, false);
+    rl->addWidget(m_dpiSeg);
 
+    m_qualitySlider = new ToolValueSlider("JPG quality", 10, 100, 90, "%", m_renderOptionsPanel);
+    rl->addWidget(m_qualitySlider);
+
+    addFieldLabel(rl, "Pages", m_renderOptionsPanel);
     m_rangeEdit = new QLineEdit(m_renderOptionsPanel);
-    m_rangeEdit->setPlaceholderText("All pages  (or e.g. 1-3, 5, 8-10)");
+    m_rangeEdit->setObjectName("ToolInput");
+    m_rangeEdit->setPlaceholderText("All pages (e.g. 1-3, 5, 8-10)");
+    rl->addWidget(m_rangeEdit);
 
-    m_qualityRow = new QWidget(m_renderOptionsPanel);
-    m_qualityRow->setStyleSheet("background: transparent;");
-    auto* qLayout = new QHBoxLayout(m_qualityRow);
-    qLayout->setContentsMargins(0, 0, 0, 0);
-    qLayout->setSpacing(10);
-    m_qualitySlider = new ExportRoundSlider(Qt::Horizontal, m_qualityRow);
-    m_qualitySlider->setRange(10, 100);
-    m_qualitySlider->setValue(90);
-    m_qualityLabel = new QLabel("90%", m_qualityRow);
-    m_qualityLabel->setFixedWidth(40);
-    m_qualityLabel->setStyleSheet("background: transparent; font-weight: 600;");
-    qLayout->addWidget(m_qualitySlider, 1);
-    qLayout->addWidget(m_qualityLabel);
+    auto* rangeHint = new QLabel("Leave blank to export all pages.", m_renderOptionsPanel);
+    rangeHint->setObjectName("ToolFieldLabel");
+    rangeHint->setStyleSheet("font-size: 11px;");
+    rl->addWidget(rangeHint);
 
-    form->addRow("Format:", m_formatCombo);
-    form->addRow("Resolution:", m_dpiCombo);
-    form->addRow("Pages:", m_rangeEdit);
-    form->addRow("JPG Quality:", m_qualityRow);
-    cl->addWidget(m_renderOptionsPanel);
+    il->addWidget(m_renderOptionsPanel);
 
-    // Output settings
-    auto* outHeading = new QLabel("OUTPUT", cfgCard);
-    outHeading->setObjectName("SecondaryText");
-    outHeading->setStyleSheet("font-size: 11px; font-weight: 700; letter-spacing: 0.6px; margin-top: 4px;");
-    cl->addWidget(outHeading);
-
-    auto* outForm = new QFormLayout();
-    outForm->setContentsMargins(0, 0, 0, 0);
-    outForm->setSpacing(10);
-    outForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-
-    m_prefixEdit = new QLineEdit(cfgCard);
+    // File name prefix
+    addFieldLabel(il, "File name prefix", inner);
+    m_prefixEdit = new QLineEdit(inner);
+    m_prefixEdit->setObjectName("ToolInput");
     m_prefixEdit->setPlaceholderText("output");
+    il->addWidget(m_prefixEdit);
 
+    // Output folder
+    addFieldLabel(il, "Output folder", inner);
     auto* dirRow = new QHBoxLayout();
     dirRow->setSpacing(8);
-    m_outputDirEdit = new QLineEdit(m_settings->defaultOutputFolder(), cfgCard);
-    m_browseOutBtn = new QPushButton("Browse…", cfgCard);
-    m_browseOutBtn->setObjectName("SecondaryButton");
+    m_outputDirEdit = new QLineEdit(m_settings->defaultOutputFolder(), inner);
+    m_outputDirEdit->setObjectName("ToolInput");
+    m_browseOutBtn = new QPushButton(inner);
+    m_browseOutBtn->setObjectName("ToolGhostBtn");
+    m_browseOutBtn->setFixedSize(40, 40);
+    m_browseOutBtn->setIconSize(QSize(16, 16));
+    m_browseOutBtn->setToolTip("Choose output folder");
     m_browseOutBtn->setCursor(Qt::PointingHandCursor);
+    m_browseOutBtn->setStyleSheet("padding: 0px; min-width: 40px; max-width: 40px;");
     dirRow->addWidget(m_outputDirEdit, 1);
     dirRow->addWidget(m_browseOutBtn);
+    il->addLayout(dirRow);
 
-    outForm->addRow("Prefix:", m_prefixEdit);
-    outForm->addRow("Folder:", dirRow);
-    cl->addLayout(outForm);
+    // Live summary box
+    m_summaryCard = new QFrame(inner);
+    m_summaryCard->setObjectName("ExportSummaryCard");
+    auto* sl = new QVBoxLayout(m_summaryCard);
+    sl->setContentsMargins(14, 12, 14, 12);
+    sl->setSpacing(2);
+    m_summaryTitle = new QLabel("Select a PDF to export", m_summaryCard);
+    m_summaryTitle->setObjectName("ExportSummaryTitle");
+    m_summaryDetail = new QLabel(m_summaryCard);
+    m_summaryDetail->setObjectName("ExportSummaryDetail");
+    m_summaryDetail->setWordWrap(true);
+    sl->addWidget(m_summaryTitle);
+    sl->addWidget(m_summaryDetail);
+    il->addWidget(m_summaryCard);
 
-    m_hintLabel = new QLabel(cfgCard);
-    m_hintLabel->setObjectName("SecondaryText");
-    m_hintLabel->setWordWrap(true);
-    m_hintLabel->setStyleSheet("font-size: 12px;");
-    cl->addWidget(m_hintLabel);
+    il->addStretch(1);
+    scroll->setWidget(inner);
+    spOuter->addWidget(scroll, 1);
 
-    cl->addStretch(1);
+    // Pinned footer
+    auto* footer = new QWidget(m_settingsPanel);
+    footer->setObjectName("ToolScrollInner");
+    auto* fl = new QVBoxLayout(footer);
+    fl->setContentsMargins(20, 10, 20, 20);
+    fl->setSpacing(8);
 
-    m_progressBar = new QProgressBar(cfgCard);
+    m_progressBar = new QProgressBar(footer);
     m_progressBar->setRange(0, 100);
     m_progressBar->hide();
-    cl->addWidget(m_progressBar);
+    fl->addWidget(m_progressBar);
 
-    auto* btnRow = new QHBoxLayout();
-    btnRow->setSpacing(10);
-    m_exportBtn = new QPushButton("Export Images", cfgCard);
-    m_exportBtn->setObjectName("PrimaryButton");
-    m_exportBtn->setMinimumHeight(40);
+    m_exportBtn = new QPushButton("Export pages as PNG", footer);
+    m_exportBtn->setObjectName("ToolPrimaryBtn");
     m_exportBtn->setCursor(Qt::PointingHandCursor);
+    fl->addWidget(m_exportBtn);
 
-    m_cancelBtn = new QPushButton("Cancel", cfgCard);
-    m_cancelBtn->setObjectName("SecondaryButton");
-    m_cancelBtn->setMinimumHeight(40);
+    m_cancelBtn = new QPushButton("Cancel", footer);
+    m_cancelBtn->setObjectName("ToolGhostBtn");
     m_cancelBtn->setCursor(Qt::PointingHandCursor);
     m_cancelBtn->hide();
+    fl->addWidget(m_cancelBtn);
 
-    m_openFolderBtn = new QPushButton("Open Output Folder", cfgCard);
-    m_openFolderBtn->setObjectName("SecondaryButton");
-    m_openFolderBtn->setMinimumHeight(40);
+    m_openFolderBtn = new QPushButton("Open output folder", footer);
+    m_openFolderBtn->setObjectName("ToolGhostBtn");
     m_openFolderBtn->setCursor(Qt::PointingHandCursor);
     m_openFolderBtn->hide();
+    fl->addWidget(m_openFolderBtn);
 
-    btnRow->addWidget(m_exportBtn, 1);
-    btnRow->addWidget(m_cancelBtn);
-    btnRow->addWidget(m_openFolderBtn);
-    cl->addLayout(btnRow);
-
-    body->addWidget(cfgCard, 3);
-
-    // Right preview card
-    auto* prevCard = new QFrame(this);
-    prevCard->setObjectName("Card");
-    prevCard->setMinimumWidth(180);
-    prevCard->setMaximumWidth(300);
-    auto* pl = new QVBoxLayout(prevCard);
-    pl->setContentsMargins(18, 18, 18, 18);
-    pl->setSpacing(10);
-    auto* pt = new QLabel("First Page Preview", prevCard);
-    pt->setObjectName("SectionTitle");
-    m_previewLabel = new QLabel("Select a PDF to preview.", prevCard);
-    m_previewLabel->setObjectName("SecondaryText");
-    m_previewLabel->setAlignment(Qt::AlignCenter);
-    pl->addWidget(pt);
-    pl->addWidget(m_previewLabel, 1);
-    body->addWidget(prevCard);
-
+    spOuter->addWidget(footer);
+    body->addWidget(m_settingsPanel);
     root->addLayout(body, 1);
 
     // Connections
-    connect(m_backBtn, &QPushButton::clicked, this, &PdfToImagesWidget::backRequested);
-    connect(m_chooseBtn, &QPushButton::clicked, this, &PdfToImagesWidget::chooseSourcePdf);
-    connect(m_renderRadio, &QRadioButton::toggled, this, &PdfToImagesWidget::updateModeUi);
-    connect(m_extractRadio, &QRadioButton::toggled, this, &PdfToImagesWidget::updateModeUi);
-    connect(m_formatCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &PdfToImagesWidget::updateModeUi);
-    connect(m_qualitySlider, &QSlider::valueChanged, this, [this](int val) {
-        m_qualityLabel->setText(QString("%1%").arg(val));
-    });
+    connect(m_header, &ToolHeaderBar::backClicked, this, &PdfToImagesWidget::backRequested);
+    connect(m_header, &ToolHeaderBar::actionClicked, this, &PdfToImagesWidget::chooseSourcePdf);
+    connect(m_modeSeg, &ToolSegmentedControl::currentIndexChanged, this, [this](int) { updateModeUi(); });
+    connect(m_formatSeg, &ToolSegmentedControl::currentIndexChanged, this, [this](int) { updateModeUi(); });
+    connect(m_rangeEdit, &QLineEdit::textChanged, this, &PdfToImagesWidget::updateSummary);
+    connect(m_prefixEdit, &QLineEdit::textChanged, this, &PdfToImagesWidget::updateSummary);
+
     connect(m_browseOutBtn, &QPushButton::clicked, this, [this] {
         const QString dir = QFileDialog::getExistingDirectory(this, "Choose Output Folder", m_outputDirEdit->text());
         if (!dir.isEmpty()) m_outputDirEdit->setText(dir);
@@ -283,6 +285,19 @@ PdfToImagesWidget::PdfToImagesWidget(DocumentManager* docManager,
         if (!m_lastOutputDir.isEmpty()) {
             QDesktopServices::openUrl(QUrl::fromLocalFile(m_lastOutputDir));
         }
+    });
+
+    connect(m_previewBar, &ToolPreviewBar::prevPageRequested, this, [this] {
+        if (m_previewPage > 0) renderPreviewPage(m_previewPage - 1);
+    });
+    connect(m_previewBar, &ToolPreviewBar::nextPageRequested, this, [this] {
+        if (m_previewPage + 1 < m_pageCount) renderPreviewPage(m_previewPage + 1);
+    });
+    connect(m_previewBar, &ToolPreviewBar::zoomOutRequested, this, [this] {
+        setPreviewZoom(m_previewZoom - 15);
+    });
+    connect(m_previewBar, &ToolPreviewBar::zoomInRequested, this, [this] {
+        setPreviewZoom(m_previewZoom + 15);
     });
 
     updateModeUi();
@@ -302,14 +317,29 @@ void PdfToImagesWidget::setPdfResolverFn(std::function<QString(const QString&)> 
 }
 
 void PdfToImagesWidget::applyTheme(AppTheme theme) {
-    const ThemePalette p = ThemeService::paletteFor(theme);
-    m_backBtn->setIcon(Icons::get(IconId::ChevronLeft, p.textPrimary, 16));
-    m_chooseBtn->setIcon(Icons::get(IconId::FolderOpen, p.accentText, 15));
-    if (m_qualitySlider) {
-        m_qualitySlider->trackColor = p.border;
-        m_qualitySlider->fillColor = p.accent;
-        m_qualitySlider->thumbBorder = p.surfaceBg;
-        m_qualitySlider->update();
+    m_theme = theme;
+    // PDF to Images = #F08C2E orange -> #E8467C pink
+    const ToolTokens t = ToolTokens::forTheme(m_theme, QColor("#F08C2E"), QColor("#E8467C"));
+    setStyleSheet(buildToolScreenQss("PdfToImagesScreen", t));
+    m_header->applyTokens(t);
+    m_modeSeg->applyTokens(t);
+    m_formatSeg->applyTokens(t);
+    m_dpiSeg->applyTokens(t);
+    m_qualitySlider->applyTokens(t);
+    m_previewBar->applyTokens(t);
+
+    m_browseOutBtn->setIcon(Icons::get(IconId::FolderOpen, t.textPrimary, 16));
+
+    const QString borderCss = t.isDark ? "rgba(255,255,255,0.10)" : t.border.name();
+    m_summaryCard->setStyleSheet(QString(
+        "QFrame#ExportSummaryCard { background: %1; border: 1px solid %2; border-radius: 12px; }"
+        "QLabel#ExportSummaryTitle { color: %3; font-size: 12.5px; font-weight: 600; background: transparent; }"
+        "QLabel#ExportSummaryDetail { color: %4; font-size: 11.5px; background: transparent; }"
+    ).arg(t.inputBg.name(), borderCss, t.textPrimary.name(), t.textSecondary.name()));
+
+    if (m_preview) {
+        m_preview->textColor = t.textSecondary;
+        m_preview->update();
     }
 }
 
@@ -332,21 +362,122 @@ void PdfToImagesWidget::dropEvent(QDropEvent* event) {
     }
 }
 
+void PdfToImagesWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updatePreviewSize();
+}
+
+void PdfToImagesWidget::updatePreviewSize() {
+    if (!m_previewScroll || !m_preview) return;
+    const QSize vp = m_previewScroll->viewport()->size();
+    if (vp.width() > 20 && vp.height() > 20) {
+        m_preview->baseViewportSize = vp;
+        m_preview->resize(m_preview->computeTargetSize());
+    }
+}
+
+void PdfToImagesWidget::setPreviewZoom(int percent) {
+    const int clamped = std::clamp(percent, 50, 200);
+    if (clamped == m_previewZoom) return;
+    m_previewZoom = clamped;
+    if (m_previewBar) m_previewBar->setZoomPercent(m_previewZoom);
+    if (m_preview) {
+        m_preview->zoomPercent = m_previewZoom;
+        updatePreviewSize();
+        m_preview->update();
+    }
+}
+
+bool PdfToImagesWidget::eventFilter(QObject* watched, QEvent* event) {
+    if (m_previewScroll) {
+        if (watched == m_previewScroll->viewport() && event->type() == QEvent::Wheel) {
+            auto* we = static_cast<QWheelEvent*>(event);
+            if (we->modifiers() & Qt::ControlModifier) {
+                const int delta = we->angleDelta().y();
+                if (delta != 0) {
+                    setPreviewZoom(m_previewZoom + (delta > 0 ? 15 : -15));
+                }
+                return true;
+            }
+        }
+        if ((watched == m_previewScroll || watched == m_previewScroll->viewport())
+            && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+            && m_pageCount > 1) {
+            auto* ke = static_cast<QKeyEvent*>(event);
+            if (ke->key() == Qt::Key_Left || ke->key() == Qt::Key_PageUp) {
+                if (event->type() == QEvent::ShortcutOverride) {
+                    event->accept();
+                } else if (m_previewPage > 0) {
+                    renderPreviewPage(m_previewPage - 1);
+                }
+                return true;
+            }
+            if (ke->key() == Qt::Key_Right || ke->key() == Qt::Key_PageDown) {
+                if (event->type() == QEvent::ShortcutOverride) {
+                    event->accept();
+                } else if (m_previewPage + 1 < m_pageCount) {
+                    renderPreviewPage(m_previewPage + 1);
+                }
+                return true;
+            }
+        }
+        if (watched == m_previewScroll->viewport() && event->type() == QEvent::MouseButtonPress) {
+            m_previewScroll->setFocus(Qt::MouseFocusReason);
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void PdfToImagesWidget::updateModeUi() {
-    const bool isRender = m_renderRadio->isChecked();
-    const bool isJpg = (m_formatCombo->currentIndex() == 1);
+    const bool isRender = (m_modeSeg->currentIndex() == 0);
+    const bool isJpg = (m_formatSeg->currentIndex() == 1);
 
     m_renderOptionsPanel->setVisible(isRender);
-    m_qualityRow->setVisible(isRender && isJpg);
+    m_qualitySlider->setVisible(isRender && isJpg);
+    updateSummary();
+}
 
-    if (isRender) {
-        m_exportBtn->setText(isJpg ? "Export Pages as JPG" : "Export Pages as PNG");
-        m_hintLabel->setText("Output files are named <prefix>_page_001.png/.jpg, <prefix>_page_002.png/.jpg, …");
-    } else {
-        m_exportBtn->setText("Extract Embedded Images");
-        m_hintLabel->setText(
-            "Saves original JPEG streams losslessly as .jpg and 8-bit RGB/Gray/CMYK images as .png. Duplicate image objects are skipped automatically.");
+void PdfToImagesWidget::updateSummary() {
+    const bool isRender = (m_modeSeg->currentIndex() == 0);
+    const bool isJpg = (m_formatSeg->currentIndex() == 1);
+    const QString ext = isJpg ? "jpg" : "png";
+    const QString prefix = m_prefixEdit->text().trimmed().isEmpty()
+        ? QStringLiteral("output")
+        : m_prefixEdit->text().trimmed();
+
+    if (!isRender) {
+        m_exportBtn->setText("Extract embedded images");
+        m_summaryTitle->setText("Lossless image extraction");
+        m_summaryDetail->setText(
+            "Saves original JPEG streams as .jpg and 8-bit RGB/Gray/CMYK images as .png. Duplicates are skipped.");
+        return;
     }
+
+    if (m_pageCount <= 0) {
+        m_exportBtn->setText(isJpg ? "Export pages as JPG" : "Export pages as PNG");
+        m_summaryTitle->setText("No PDF loaded");
+        m_summaryDetail->setText(QString("%1_page_001.%2, %1_page_002.%2, …").arg(prefix, ext));
+        return;
+    }
+
+    int count = m_pageCount;
+    const QString rangeText = m_rangeEdit->text().trimmed();
+    if (!rangeText.isEmpty()) {
+        auto parsed = PageRangeParser::parsePageList(rangeText, m_pageCount);
+        if (parsed.isOk()) {
+            count = parsed.value().size();
+        } else {
+            m_exportBtn->setText(isJpg ? "Export pages as JPG" : "Export pages as PNG");
+            m_summaryTitle->setText("Invalid page range");
+            m_summaryDetail->setText(parsed.error().message);
+            return;
+        }
+    }
+
+    m_exportBtn->setText(
+        QString("Export %1 page%2 as %3").arg(count).arg(count == 1 ? "" : "s", isJpg ? "JPG" : "PNG"));
+    m_summaryTitle->setText(QString("%1 file%2 will be created").arg(count).arg(count == 1 ? "" : "s"));
+    m_summaryDetail->setText(QString("%1_page_001.%2").arg(prefix, ext));
 }
 
 void PdfToImagesWidget::chooseSourcePdf() {
@@ -354,6 +485,31 @@ void PdfToImagesWidget::chooseSourcePdf() {
     if (!path.isEmpty()) {
         loadSourcePdf(path);
     }
+}
+
+void PdfToImagesWidget::renderPreviewPage(int pageIndex) {
+    if (m_sourcePath.isEmpty() || pageIndex < 0 || pageIndex >= m_pageCount) return;
+    m_previewPage = pageIndex;
+    m_previewBar->setPageState(pageIndex + 1, m_pageCount);
+
+    const QString path = m_sourcePath;
+    (void)QtConcurrent::run([this, path, pageIndex]() {
+        auto* engine = m_docManager->renderEngine();
+        auto openRes = engine->openDocument(path);
+        if (openRes.isErr()) return;
+        const uint64_t id = openRes.value().docId;
+        auto imgRes = engine->renderPage(id, pageIndex, 1.0, ReadingMode::Light);
+        engine->closeDocument(id);
+        if (imgRes.isOk()) {
+            QImage img = std::move(imgRes).value();
+            QMetaObject::invokeMethod(this, [this, path, pageIndex, img = std::move(img)]() {
+                if (m_sourcePath != path || m_previewPage != pageIndex) return;
+                m_preview->image = img;
+                updatePreviewSize();
+                m_preview->update();
+            }, Qt::QueuedConnection);
+        }
+    });
 }
 
 void PdfToImagesWidget::loadSourcePdf(const QString& rawPath) {
@@ -372,30 +528,15 @@ void PdfToImagesWidget::loadSourcePdf(const QString& rawPath) {
     m_pageCount = pcRes.value();
     m_openFolderBtn->hide();
     const QFileInfo fi(path);
-    m_fileLabel->setText(QString("%1  (%2 page%3)")
-                             .arg(fi.fileName())
-                             .arg(m_pageCount)
-                             .arg(m_pageCount == 1 ? "" : "s"));
+    m_header->setFileChip(QString("%1 · %2 page%3")
+                              .arg(fi.fileName())
+                              .arg(m_pageCount)
+                              .arg(m_pageCount == 1 ? "" : "s"));
     m_prefixEdit->setText(fi.completeBaseName());
-    m_previewLabel->setText("Loading preview…");
+    updateSummary();
 
-    (void)QtConcurrent::run([this, path]() {
-        auto* engine = m_docManager->renderEngine();
-        auto openRes = engine->openDocument(path);
-        if (openRes.isErr()) return;
-        const uint64_t id = openRes.value().docId;
-        auto imgRes = engine->renderPage(id, 0, 0.45, ReadingMode::Light);
-        engine->closeDocument(id);
-        if (imgRes.isOk()) {
-            QImage img = std::move(imgRes).value();
-            QMetaObject::invokeMethod(this, [this, path, img = std::move(img)]() {
-                if (m_sourcePath != path) return;
-                m_previewLabel->setText({});
-                m_previewLabel->setPixmap(QPixmap::fromImage(img).scaled(
-                    240, 340, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            }, Qt::QueuedConnection);
-        }
-    });
+    if (m_previewScroll) m_previewScroll->setFocus(Qt::OtherFocusReason);
+    renderPreviewPage(0);
 }
 
 void PdfToImagesWidget::runExport() {
@@ -410,7 +551,7 @@ void PdfToImagesWidget::runExport() {
     }
 
     const QString prefix = m_prefixEdit->text().trimmed();
-    const bool isRender = m_renderRadio->isChecked();
+    const bool isRender = (m_modeSeg->currentIndex() == 0);
     QVector<int> pages;
 
     if (isRender) {
@@ -427,17 +568,17 @@ void PdfToImagesWidget::runExport() {
 
     m_cancelFlag.store(false, std::memory_order_relaxed);
     m_exportBtn->setEnabled(false);
-    m_chooseBtn->setEnabled(false);
     m_openFolderBtn->hide();
     m_cancelBtn->show();
     m_progressBar->setRange(0, 0);
     m_progressBar->show();
 
     const QString src = m_sourcePath;
-    const ExportImageFormat fmt = (m_formatCombo->currentIndex() == 1)
+    const ExportImageFormat fmt = (m_formatSeg->currentIndex() == 1)
         ? ExportImageFormat::Jpg
         : ExportImageFormat::Png;
-    const int dpi = m_dpiCombo->currentData().toInt();
+    const int dpiChoices[3] = {96, 150, 300};
+    const int dpi = dpiChoices[std::clamp(m_dpiSeg->currentIndex(), 0, 2)];
     const int quality = m_qualitySlider->value();
 
     (void)QtConcurrent::run([this, src, outDir, prefix, isRender, pages, fmt, dpi, quality]() {
@@ -461,7 +602,6 @@ void PdfToImagesWidget::runExport() {
             m_progressBar->hide();
             m_cancelBtn->hide();
             m_exportBtn->setEnabled(true);
-            m_chooseBtn->setEnabled(true);
 
             if (res.isErr()) {
                 emit notifyRequested(QString("Export failed: %1").arg(res.error().message), 3);

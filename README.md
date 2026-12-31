@@ -2,26 +2,26 @@
 
 A fast, modern, offline-first desktop PDF productivity application built with **C++20**, **Qt 6 Widgets**, **PDFium**, and **QPDF**.
 
-> **Version:** `v2.2.0` (Windows 10 1809+ / Windows 11 x64)  
+> **Version:** `v2.4.0` (Windows 10 1809+ / Windows 11 x64)  
 > **Privacy:** 100% offline processing — no uploads, no telemetry, no accounts.
 
-![PDF Studio Reader & Annotations](docs/screenshots/reader-annotations.jpg)
+![PDF Studio Home Dashboard](docs/screenshots/home-dashboard.png)
 
 ---
 
 ## Screenshots
 
-| Outline (Bookmarks) & Dark Mode | PDF Tools Hub |
+| PDF Reader, Annotations & Tools Panel | PDF Tools Hub |
 | :---: | :---: |
-| ![Outline and Dark Mode](docs/screenshots/reader-outline.png) | ![PDF Tools Hub](docs/screenshots/tools-hub.png) |
+| ![Reader with Annotations and Tools Panel](docs/screenshots/reader-annotations.png) | ![PDF Tools Hub](docs/screenshots/tools-hub.png) |
 
-| Page Organizer | Print Dialog |
+| Page Organizer | Dark Mode & Search |
 | :---: | :---: |
-| ![Page Organizer](docs/screenshots/page-organizer.jpg) | ![Fluent Print Dialog](docs/screenshots/print-dialog.jpg) |
+| ![Page Organizer](docs/screenshots/page-organizer.jpg) | ![Dark Mode and Search](docs/screenshots/reader-dark-search.jpg) |
 
-| Eye Comfort Reading Mode |
+| Eye Comfort Mode & Print Dialog |
 | :---: |
-| ![Eye Comfort Mode](docs/screenshots/eye-comfort-mode.jpg) |
+| ![Eye Comfort Mode and Print Dialog](docs/screenshots/print-dialog.jpg) |
 
 ---
 
@@ -42,11 +42,11 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Bookmarks / Table of Contents (`Outline` tab):** Async PDFium outline tree with right-aligned page numbers, click-to-jump navigation, and resizable left panel (`Pages` | `Outline` | `Notes`)
 - **Native Printing (`Ctrl+P`):** Custom theme-aware Fluent Print dialog defaulting to **Microsoft Print to PDF**, supporting **All Pages**, **Current Page**, **Custom Range**, **Orientation** (`Portrait`/`Landscape`), **Copies**, borderless full-page PDF export, and atomic temp-file cancellation (no 0-byte or half-printed leftovers)
 - **Browser-Style Mouse Side Buttons:** Back/Forward thumb buttons navigate across views, PDF tabs, and tools
-- **PDFgear-Style Text Selection & Copy:** Automatic `I-beam` cursor, double-click word selection, `Ctrl+C`, and translucent rounded floating popup with **Copy**, **Highlight**, **Underline**, **Strikethrough** (with clickable custom color dots), and **Remove Markup**
+- **Smart Text Selection & Copy:** Automatic `I-beam` cursor, double-click word selection, `Ctrl+C`, and translucent rounded floating popup with **Copy**, **Highlight**, **Underline**, **Strikethrough** (with clickable custom color dots), and **Remove Markup**
 - **Annotations & Compliant `/Annots` Saving:** Collapsible **`Annotate`** toolbar (Highlight, Underline, Strikethrough, Sticky Note, styled Text Box with size/Bold/Italic/Underline/align/color, Freehand Ink with color-matched pencil cursor, Rectangle, Ellipse, Line, Eraser), drag-to-move without switching mode, `Notes` panel with color-dot recoloring & delete, `Ctrl+Z` / `Ctrl+Y` undo/redo, **Save In-Place** / **Save As…** with ISO 32000-1 `/AP` appearance streams (preserves `/Link` hyperlinks)
 - **Output Notification Popup:** Bottom-right card with **Open**, **Show in Folder**, and **"Don't show this message again"** (re-enable anytime in Settings)
 - **Document Info:** Metadata, PDF version, page count, and file size
-- **UI Themes:** Light Mode, Dark Mode, and Eye Comfort Mode with native DWM dark titlebar, rounded Fluent-style dropdown/context menus, and custom app icon (`assets/icons/app.ico`)
+- **UI Themes & Modern Tool Screens:** Deep navy, Light, and Eye Comfort themes with native DWM dark titlebar, glass-style tool panels, per-tool accent gradients, rounded dropdown/context menus, and custom app icon (`assets/icons/app.ico`)
 
 ### Essential PDF Tools
 - **Image to PDF:** JPG, JPEG, PNG, BMP, TIFF, WEBP — live cached preview, instant zero-lag rotation, drag-and-drop reordering, A4/A3/Letter/Legal/Original, Auto/Portrait/Landscape, Fit/Fill/Stretch, custom margins (mm), JPEG quality slider, background color, one-image-per-page or 2×2 grid, progress & cancellation, fast lossless JPEG `/DCTDecode` pass-through
@@ -59,7 +59,9 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Metadata Editor:** View and edit `Title`, `Author`, `Subject`, `Keywords`, `Creator`, and `Producer` with **Clear Fields**, **Save As…**, and **Save In-Place** (`Ctrl+S`)
 - **Watermark & Page Numbers:** Customizable text watermarks (font size, angle, opacity, color) and formatted page numbers (`1`, `Page 1`, `Page 1 of N`, 6 positions, margin, start number) with **live HiDPI preview**
 - **Protect & Unlock:** **AES-256 (R6)** password encryption with print/copy/edit permissions, password-first verification before Save As, auto-detection of locked PDFs, **RAM-only session password cache**, and seamless editing of password-protected PDFs across all tools (saving back re-encrypted to the original file!)
-- **Lightweight Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Instant snapshot-based undo/redo across **Page Organizer**, **Image to PDF**, and **Merge PDFs**
+- **Document Conversion (Stage 4):** Offline batch conversion between **PDF ↔ TXT**, **PDF ↔ DOCX** (with multi-line table merging & image-only page embedding), **PDF ↔ Excel (`.xlsx` / `.csv`)**, **PPTX → PDF**, and **HTML → PDF** with overwrite confirmation, `OutputPopup` (`Show in Folder` + `Open`), custom format icons, and clear formatting-limitation notices
+- **Tools Hub Instant Search:** Filter all PDF tools instantly as you type
+- **Lightweight Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Instant snapshot-based undo/redo across **PDF Reader Annotations**, **Page Organizer**, **Image to PDF**, and **Merge PDFs**
 
 ---
 
@@ -72,7 +74,10 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 | `Ctrl+B` | Toggle navigation sidebar |
 | `Ctrl+F` | Find text in document (`Enter`: next, `Shift+Enter`: previous, `Esc`: close) |
 | `Ctrl+S` | Save in place (in Page Organizer, asks confirmation) |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (in PDF Tools) |
+| `Ctrl+P` | Print PDF (custom Fluent dialog with All Pages / Current Page / Range / Orientation / Copies) |
+| `Ctrl+C` | Copy selected text (in Reader) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (in PDF Reader Annotations & PDF Tools) |
+| `Mouse Back` / `Forward` | Navigate across recent views, PDF tabs, and PDF Tools |
 | `Left` / `Right` | Previous / Next page (in Reader) |
 | `Enter` | Jump to selected thumbnail page |
 | `Ctrl++` / `Ctrl+−` / `Ctrl+Wheel` | Zoom In / Out |

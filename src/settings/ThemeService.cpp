@@ -140,18 +140,18 @@ ThemePalette ThemeService::paletteFor(AppTheme theme) {
     switch (theme) {
     case AppTheme::Dark:
         return ThemePalette{
-            .windowBg      = QColor("#15161A"),
-            .surfaceBg     = QColor("#1D1F24"),
-            .surfaceAltBg  = QColor("#282B33"),
-            .sidebarBg     = QColor("#111216"),
-            .border        = QColor("#2E323C"),
-            .textPrimary   = QColor("#F0F2F7"),
-            .textSecondary = QColor("#9AA3B5"),
-            .accent        = QColor("#4C8DFF"),
-            .accentHover   = QColor("#6BA0FF"),
+            .windowBg      = QColor("#080D20"),
+            .surfaceBg     = QColor("#0F162B"),
+            .surfaceAltBg  = QColor("#18223E"),
+            .sidebarBg     = QColor("#0A1024"),
+            .border        = QColor("#232D4B"),
+            .textPrimary   = QColor("#F1F5F9"),
+            .textSecondary = QColor("#94A3B8"),
+            .accent        = QColor("#3B82F6"),
+            .accentHover   = QColor("#60A5FA"),
             .accentText    = QColor("#FFFFFF"),
-            .canvasBg      = QColor("#0F1013"),
-            .danger        = QColor("#E05D5D"),
+            .canvasBg      = QColor("#060A18"),
+            .danger        = QColor("#EF4444"),
             .isDark        = true
         };
     case AppTheme::EyeComfort:

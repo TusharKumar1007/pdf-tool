@@ -3,6 +3,7 @@
 #include "engines/pdf/IPdfRenderEngine.hpp"
 
 #include <QByteArray>
+#include <QFile>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -37,10 +38,13 @@ public:
     static void applyReadingMode(QImage& image, ReadingMode mode);
 
 private:
+    struct FileStream;
+
     struct OpenDoc {
         void* handle = nullptr; // FPDF_DOCUMENT
         QString filePath;
         int pageCount = 0;
+        std::unique_ptr<FileStream> stream; // Streaming QFile reader (0 MB file copy, full Unicode/emoji path support)
     };
 
     QString readMetaTextLocked(void* docHandle, const char* tag) const;

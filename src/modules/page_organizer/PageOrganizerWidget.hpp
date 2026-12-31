@@ -3,15 +3,20 @@
 #include "core/UndoStack.hpp"
 #include "services/DocumentManager.hpp"
 #include "settings/SettingsService.hpp"
+#include "ui/ToolTheme.hpp"
 
+#include <QFrame>
+#include <QFuture>
 #include <QHash>
 #include <QImage>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QVector>
 #include <QWidget>
+#include <atomic>
 #include <functional>
 
 namespace pdfstudio {
@@ -64,9 +69,13 @@ private:
     void deleteSelected();
     void extractSelected();
     void saveOrganizedPdf();
+    void selectByPreset(int mode);
+    void selectByRangeText(const QString& text);
+    void updateSelectionBar();
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
+    AppTheme m_theme = AppTheme::Dark;
     std::function<bool(const QString&)> m_isFileOpenFn;
     std::function<bool(const QString&)> m_closeOpenFileFn;
     std::function<QString(const QString&)> m_resolvePdfFn;
@@ -75,10 +84,11 @@ private:
     QString m_sourcePath;
     int m_origPageCount = 0;
     QHash<int, QImage> m_thumbCache; // origPageIndex -> base thumbnail QImage (instant rotate!)
+    std::atomic<uint64_t> m_thumbGen{0};
+    QFuture<void> m_thumbFuture;
     UndoStack<OrganizerSnapshot> m_undoStack;
 
-    QPushButton* m_backBtn = nullptr;
-    QPushButton* m_openBtn = nullptr;
+    ToolHeaderBar* m_header = nullptr;
     QPushButton* m_undoBtn = nullptr;
     QPushButton* m_redoBtn = nullptr;
     QPushButton* m_moveLeftBtn = nullptr;
@@ -91,6 +101,14 @@ private:
     QPushButton* m_resetBtn = nullptr;
     QPushButton* m_saveInPlaceBtn = nullptr;
     QPushButton* m_saveBtn = nullptr;
+
+    QFrame* m_actionBar = nullptr;
+    QLabel* m_selectedCountLbl = nullptr;
+    QFrame* m_rightPanel = nullptr;
+    ToolSegmentedControl* m_selectSeg = nullptr;
+    QLineEdit* m_rangeSelectEdit = nullptr;
+    QFrame* m_resultCard = nullptr;
+    QLabel* m_resultPagesLbl = nullptr;
 
     QLabel* m_statusLabel = nullptr;
     OrganizerGridWidget* m_grid = nullptr;
