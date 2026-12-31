@@ -59,7 +59,9 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Metadata Editor:** View and edit `Title`, `Author`, `Subject`, `Keywords`, `Creator`, and `Producer` with **Clear Fields**, **Save As…**, and **Save In-Place** (`Ctrl+S`)
 - **Watermark & Page Numbers:** Customizable text watermarks (font size, angle, opacity, color) and formatted page numbers (`1`, `Page 1`, `Page 1 of N`, 6 positions, margin, start number) with **live HiDPI preview**
 - **Protect & Unlock:** **AES-256 (R6)** password encryption with print/copy/edit permissions, password-first verification before Save As, auto-detection of locked PDFs, **RAM-only session password cache**, and seamless editing of password-protected PDFs across all tools (saving back re-encrypted to the original file!)
-- **Lightweight Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Instant snapshot-based undo/redo across **Page Organizer**, **Image to PDF**, and **Merge PDFs**
+- **Document Conversion (Stage 4):** Offline batch conversion between **PDF ↔ TXT**, **PDF ↔ DOCX** (with multi-line table merging & image-only page embedding), **PDF ↔ Excel (`.xlsx` / `.csv`)**, **PPTX → PDF**, and **HTML → PDF** with overwrite confirmation, `OutputPopup` (`Show in Folder` + `Open`), custom format icons, and clear formatting-limitation notices
+- **Tools Hub Instant Search:** Filter all PDF tools instantly as you type
+- **Lightweight Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Instant snapshot-based undo/redo across **PDF Reader Annotations**, **Page Organizer**, **Image to PDF**, and **Merge PDFs**
 
 ---
 
@@ -72,7 +74,10 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 | `Ctrl+B` | Toggle navigation sidebar |
 | `Ctrl+F` | Find text in document (`Enter`: next, `Shift+Enter`: previous, `Esc`: close) |
 | `Ctrl+S` | Save in place (in Page Organizer, asks confirmation) |
-| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (in PDF Tools) |
+| `Ctrl+P` | Print PDF (custom Fluent dialog with All Pages / Current Page / Range / Orientation / Copies) |
+| `Ctrl+C` | Copy selected text (in Reader) |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (in PDF Reader Annotations & PDF Tools) |
+| `Mouse Back` / `Forward` | Navigate across recent views, PDF tabs, and PDF Tools |
 | `Left` / `Right` | Previous / Next page (in Reader) |
 | `Enter` | Jump to selected thumbnail page |
 | `Ctrl++` / `Ctrl+−` / `Ctrl+Wheel` | Zoom In / Out |
