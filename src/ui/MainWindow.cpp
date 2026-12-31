@@ -427,6 +427,11 @@ void MainWindow::setupShortcuts() {
     });
     connect(new QShortcut(QKeySequence(Qt::Key_F11), this), &QShortcut::activated,
             this, &MainWindow::toggleFullScreen);
+    connect(new QShortcut(QKeySequence(Qt::Key_Escape), this), &QShortcut::activated, this, [this] {
+        if (isFullScreen()) {
+            toggleFullScreen();
+        }
+    });
     connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_B), this), &QShortcut::activated,
             this, &MainWindow::toggleSidebar);
     connect(new QShortcut(QKeySequence::Close, this), &QShortcut::activated, this, [this] {

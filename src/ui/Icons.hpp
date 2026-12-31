@@ -58,7 +58,11 @@ enum class IconId {
     FileXlsx,
     FilePptx,
     FileHtml,
-    ConvertSwap
+    ConvertSwap,
+    Sparkles,
+    Shield,
+    FilePlus,
+    ListView
 };
 
 /**

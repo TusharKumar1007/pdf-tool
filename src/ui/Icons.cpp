@@ -272,6 +272,28 @@ const char* svgBodyFor(IconId id) {
             <path d="M5 8.5h13m0 0-3-3m3 3-3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
             <path d="M19 15.5H6m0 0 3-3m-3 3 3 3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
         )";
+    case IconId::Sparkles:
+        return R"(
+            <path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M18.5 16.5v3M17 18h3M5.5 4v2.5M4.2 5.2h2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        )";
+    case IconId::Shield:
+        return R"(
+            <path d="M12 3 4.5 6.2v5.4c0 4.6 3.2 8.2 7.5 9.4 4.3-1.2 7.5-4.8 7.5-9.4V6.2L12 3Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::FilePlus:
+        return R"(
+            <path d="M6 3.5h8.2L19 8.3V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" fill="none"/>
+            <path d="M14 3.5v5h5M12 11.5v5M9.5 14h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        )";
+    case IconId::ListView:
+        return R"(
+            <path d="M8.5 7h11M8.5 12h11M8.5 17h11" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"/>
+            <circle cx="5" cy="7" r="1.2" fill="currentColor"/>
+            <circle cx="5" cy="12" r="1.2" fill="currentColor"/>
+            <circle cx="5" cy="17" r="1.2" fill="currentColor"/>
+        )";
     }
     return "";
 }

@@ -135,6 +135,8 @@ add_executable(PdfStudio WIN32
     src/modules/reader/AnnotationsPanel.cpp
     src/modules/reader/OutlinePanel.hpp
     src/modules/reader/OutlinePanel.cpp
+    src/modules/reader/ReaderToolsPanel.hpp
+    src/modules/reader/ReaderToolsPanel.cpp
     src/modules/reader/PrintDialog.hpp
     src/modules/reader/PrintDialog.cpp
     src/modules/reader/ThumbnailPanel.hpp

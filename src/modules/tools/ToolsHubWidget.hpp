@@ -13,7 +13,10 @@
 #include "modules/stamp_pdf/StampPdfWidget.hpp"
 #include "services/DocumentManager.hpp"
 #include "settings/SettingsService.hpp"
+#include "ui/Icons.hpp"
 
+#include <QButtonGroup>
+#include <QFrame>
 #include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -39,6 +42,16 @@ enum class PdfToolId : int {
     StampPdf = 9,
     ProtectPdf = 10,
     ConvertDocument = 11
+};
+
+enum class ToolCategory : int {
+    All = 0,
+    Convert = 1,
+    Organize = 2,
+    Edit = 3,
+    Enhance = 4,
+    Security = 5,
+    Create = 6
 };
 
 class ToolsHubWidget : public QWidget {
@@ -70,37 +83,44 @@ signals:
     void notifyRequested(const QString& message, int level);
 
 private:
+    struct ToolCardEntry {
+        PdfToolId toolId = PdfToolId::Hub;
+        ToolCategory category = ToolCategory::All;
+        IconId iconId = IconId::Wrench;
+        QString badgeColor;
+        QString searchText;
+        QWidget* gridCard = nullptr;
+        QWidget* listRow = nullptr;
+        QLabel* gridIconLbl = nullptr;
+        QLabel* listIconLbl = nullptr;
+    };
+
     QWidget* buildHubPage();
     void reflowHubGrid();
-    void filterTools(const QString& query);
-
-    struct ToolCardEntry {
-        QWidget* card = nullptr;
-        QString searchText; // lowercase title + desc + keywords
-    };
+    void applyFilters();
+    void setViewMode(bool listMode);
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
     std::function<QString(const QString&)> m_resolvePdfFn;
     QStackedWidget* m_stack = nullptr;
+    QFrame* m_heroCard = nullptr;
+    QFrame* m_tipsCard = nullptr;
+    QWidget* m_hubPage = nullptr;
     QGridLayout* m_hubGrid = nullptr;
+    QVBoxLayout* m_hubList = nullptr;
+    QWidget* m_gridHost = nullptr;
+    QWidget* m_listHost = nullptr;
     QScrollArea* m_hubScroll = nullptr;
     QLineEdit* m_searchEdit = nullptr;
     QLabel* m_noResultsLabel = nullptr;
+    QButtonGroup* m_catGroup = nullptr;
+    QPushButton* m_gridToggleBtn = nullptr;
+    QPushButton* m_listToggleBtn = nullptr;
+    ToolCategory m_activeCategory = ToolCategory::All;
+    bool m_listMode = false;
     QVector<ToolCardEntry> m_hubCards;
     int m_hubCols = 0;
-
-    QLabel* m_imgIcon = nullptr;
-    QLabel* m_mergeIcon = nullptr;
-    QLabel* m_splitIcon = nullptr;
-    QLabel* m_orgIcon = nullptr;
-    QLabel* m_pdfToImgIcon = nullptr;
-    QLabel* m_compressIcon = nullptr;
-    QLabel* m_rotateCropIcon = nullptr;
-    QLabel* m_metadataIcon = nullptr;
-    QLabel* m_stampIcon = nullptr;
-    QLabel* m_protectIcon = nullptr;
-    QLabel* m_convertIcon = nullptr;
 
     ImageToPdfWidget* m_imageToPdf = nullptr;
     MergePdfWidget* m_mergePdf = nullptr;

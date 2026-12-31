@@ -6,6 +6,7 @@
 #include "modules/reader/AnnotationsPanel.hpp"
 #include "modules/reader/OutlinePanel.hpp"
 #include "modules/reader/PdfViewport.hpp"
+#include "modules/reader/ReaderToolsPanel.hpp"
 #include "modules/reader/SearchBar.hpp"
 #include "modules/reader/ThumbnailPanel.hpp"
 #include "services/DocumentManager.hpp"
@@ -74,6 +75,7 @@ private:
     ThumbnailPanel* m_thumbs = nullptr;
     OutlinePanel* m_outline = nullptr;
     AnnotationsPanel* m_notesPanel = nullptr;
+    ReaderToolsPanel* m_toolsPanel = nullptr;
     SearchBar* m_searchBar = nullptr;
 
     QPushButton* m_sidebarToggleBtn = nullptr;

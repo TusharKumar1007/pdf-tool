@@ -87,192 +87,372 @@ QWidget* ToolsHubWidget::buildHubPage() {
     m_hubScroll = scroll;
 
     auto* page = new QWidget(scroll);
+    page->setObjectName("ToolsHubPage");
+    m_hubPage = page;
     auto* root = new QVBoxLayout(page);
-    root->setContentsMargins(36, 30, 36, 30);
+    root->setContentsMargins(32, 24, 32, 28);
     root->setSpacing(18);
 
-    auto* headerCol = new QVBoxLayout();
-    headerCol->setSpacing(6);
-    auto* title = new QLabel("PDF Tools", page);
-    title->setObjectName("TitleText");
+    // 1. Lightweight pure-CSS gradient hero banner with prominent search bar
+    m_heroCard = new QFrame(page);
+    m_heroCard->setObjectName("ToolsHeroCard");
+    auto* heroLay = new QVBoxLayout(m_heroCard);
+    heroLay->setContentsMargins(26, 22, 26, 22);
+    heroLay->setSpacing(8);
+
+    auto* title = new QLabel("PDF Tools", m_heroCard);
+    title->setObjectName("ToolsHeroTitle");
     auto* subtitle = new QLabel(
-        "Essential offline PDF utilities powered by Qt ImageIO, PDFium, and lossless QPDF.",
-        page);
-    subtitle->setObjectName("SecondaryText");
+        "Fast, private offline utilities powered by Qt ImageIO, PDFium, and lossless QPDF.",
+        m_heroCard);
+    subtitle->setObjectName("ToolsHeroSubtitle");
     subtitle->setWordWrap(true);
-    headerCol->addWidget(title);
-    headerCol->addWidget(subtitle);
-    root->addLayout(headerCol);
 
-    // Search bar to instantly find any tool
-    auto* searchRow = new QHBoxLayout();
-    m_searchEdit = new QLineEdit(page);
-    m_searchEdit->setPlaceholderText("Search tools (e.g. convert, word, excel, html, merge, compress, password)...");
+    m_searchEdit = new QLineEdit(m_heroCard);
+    m_searchEdit->setObjectName("ToolsSearchBar");
+    m_searchEdit->setPlaceholderText("Search tools (e.g. convert, word, excel, merge, compress, password)...");
     m_searchEdit->setClearButtonEnabled(true);
-    m_searchEdit->setMinimumHeight(38);
-    m_searchEdit->setMaximumWidth(520);
-    connect(m_searchEdit, &QLineEdit::textChanged, this, &ToolsHubWidget::filterTools);
-    searchRow->addWidget(m_searchEdit, 1);
-    searchRow->addStretch(1);
-    root->addLayout(searchRow);
+    m_searchEdit->setMinimumHeight(42);
+    m_searchEdit->setMaximumWidth(560);
+    connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString&) { applyFilters(); });
 
-    m_noResultsLabel = new QLabel("No tools match your search. Try a different keyword.", page);
+    heroLay->addWidget(title);
+    heroLay->addWidget(subtitle);
+    heroLay->addSpacing(6);
+    heroLay->addWidget(m_searchEdit);
+    root->addWidget(m_heroCard);
+
+    // 2. Category filter pills + Grid/List view toggle
+    auto* filterBar = new QHBoxLayout();
+    filterBar->setSpacing(8);
+
+    m_catGroup = new QButtonGroup(this);
+    m_catGroup->setExclusive(true);
+
+    const QVector<QPair<ToolCategory, QString>> categories = {
+        {ToolCategory::All,      "All Tools"},
+        {ToolCategory::Convert,  "Convert"},
+        {ToolCategory::Organize, "Organize"},
+        {ToolCategory::Edit,     "Edit"},
+        {ToolCategory::Enhance,  "Enhance"},
+        {ToolCategory::Security, "Security"},
+        {ToolCategory::Create,   "Create"}
+    };
+
+    for (const auto& [cat, label] : categories) {
+        auto* pill = new QPushButton("  " + label, page);
+        pill->setObjectName("CategoryPill");
+        pill->setCheckable(true);
+        pill->setIconSize(QSize(15, 15));
+        pill->setCursor(Qt::PointingHandCursor);
+        pill->setFixedHeight(34);
+        if (cat == ToolCategory::All) pill->setChecked(true);
+        m_catGroup->addButton(pill, static_cast<int>(cat));
+        filterBar->addWidget(pill);
+    }
+    connect(m_catGroup, &QButtonGroup::idClicked, this, [this](int id) {
+        m_activeCategory = static_cast<ToolCategory>(id);
+        applyFilters();
+    });
+
+    filterBar->addStretch(1);
+
+    // Compact Grid / List segmented toggle
+    auto* toggleWrap = new QFrame(page);
+    toggleWrap->setObjectName("ViewToggleWrap");
+    auto* twLay = new QHBoxLayout(toggleWrap);
+    twLay->setContentsMargins(3, 3, 3, 3);
+    twLay->setSpacing(2);
+
+    m_gridToggleBtn = new QPushButton(" Grid", toggleWrap);
+    m_gridToggleBtn->setObjectName("ViewToggleBtn");
+    m_gridToggleBtn->setCheckable(true);
+    m_gridToggleBtn->setChecked(true);
+    m_gridToggleBtn->setIconSize(QSize(14, 14));
+    m_gridToggleBtn->setFixedHeight(28);
+    m_gridToggleBtn->setCursor(Qt::PointingHandCursor);
+
+    m_listToggleBtn = new QPushButton(" List", toggleWrap);
+    m_listToggleBtn->setObjectName("ViewToggleBtn");
+    m_listToggleBtn->setCheckable(true);
+    m_listToggleBtn->setIconSize(QSize(14, 14));
+    m_listToggleBtn->setFixedHeight(28);
+    m_listToggleBtn->setCursor(Qt::PointingHandCursor);
+
+    connect(m_gridToggleBtn, &QPushButton::clicked, this, [this] { setViewMode(false); });
+    connect(m_listToggleBtn, &QPushButton::clicked, this, [this] { setViewMode(true); });
+
+    twLay->addWidget(m_gridToggleBtn);
+    twLay->addWidget(m_listToggleBtn);
+    filterBar->addWidget(toggleWrap);
+    root->addLayout(filterBar);
+
+    // 3. No results state
+    m_noResultsLabel = new QLabel("No tools match your filter. Try another category or keyword.", page);
     m_noResultsLabel->setObjectName("SecondaryText");
-    m_noResultsLabel->setStyleSheet("padding: 18px 4px; font-size: 13.5px;");
+    m_noResultsLabel->setStyleSheet("padding: 20px 6px; font-size: 13.5px;");
     m_noResultsLabel->setVisible(false);
 
-    m_hubGrid = new QGridLayout();
+    // 4. Grid & List hosts
+    m_gridHost = new QWidget(page);
+    m_hubGrid = new QGridLayout(m_gridHost);
+    m_hubGrid->setContentsMargins(0, 0, 0, 0);
     m_hubGrid->setSpacing(16);
+
+    m_listHost = new QWidget(page);
+    m_hubList = new QVBoxLayout(m_listHost);
+    m_hubList->setContentsMargins(0, 0, 0, 0);
+    m_hubList->setSpacing(10);
+    m_listHost->hide();
+
     m_hubCards.clear();
 
-    auto makeCard = [&](QLabel** iconOut, const QString& heading, const QString& desc, const QString& btnText, PdfToolId toolId, const QString& keywords = {}) {
-        auto* card = new QFrame(page);
-        card->setObjectName("Card");
-        card->setMinimumHeight(168);
-        card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    auto addToolEntry = [&](PdfToolId toolId,
+                            ToolCategory category,
+                            IconId iconId,
+                            const QString& badgeColor,
+                            const QString& heading,
+                            const QString& shortDesc,
+                            const QString& btnText,
+                            const QString& keywords = {}) {
+        // --- Grid Card ---
+        auto* card = new QFrame(m_gridHost);
+        card->setObjectName("ToolCard");
+        card->setFixedHeight(168);
+        card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
         auto* cl = new QVBoxLayout(card);
-        cl->setContentsMargins(20, 18, 20, 18);
+        cl->setContentsMargins(18, 16, 18, 16);
         cl->setSpacing(10);
 
         auto* top = new QHBoxLayout();
-        auto* ic = new QLabel(card);
-        ic->setFixedSize(26, 26);
-        ic->setStyleSheet("background: transparent;");
-        *iconOut = ic;
-        auto* h = new QLabel(heading, card);
-        h->setObjectName("SectionTitle");
-        h->setStyleSheet("font-size: 15.5px; font-weight: 600;");
-        top->addWidget(ic);
-        top->addSpacing(6);
-        top->addWidget(h, 1);
+        top->setSpacing(12);
 
-        auto* d = new QLabel(desc, card);
-        d->setObjectName("SecondaryText");
+        auto* badge = new QLabel(card);
+        badge->setFixedSize(44, 44);
+        badge->setAlignment(Qt::AlignCenter);
+        badge->setStyleSheet(QString("background: %1; border-radius: 12px;").arg(badgeColor));
+
+        auto* textCol = new QVBoxLayout();
+        textCol->setSpacing(3);
+        auto* h = new QLabel(heading, card);
+        h->setObjectName("ToolCardTitle");
+        auto* d = new QLabel(shortDesc, card);
+        d->setObjectName("ToolCardDesc");
         d->setWordWrap(true);
-        d->setStyleSheet("font-size: 12.5px;");
-        d->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        textCol->addWidget(h);
+        textCol->addWidget(d);
+
+        auto* chev = new QLabel("›", card);
+        chev->setObjectName("ToolCardChev");
+        chev->setAlignment(Qt::AlignTop | Qt::AlignRight);
+
+        top->addWidget(badge, 0, Qt::AlignTop);
+        top->addLayout(textCol, 1);
+        top->addWidget(chev, 0, Qt::AlignTop);
 
         auto* btn = new QPushButton(btnText, card);
         btn->setObjectName("PrimaryButton");
-        btn->setMinimumHeight(36);
+        btn->setFixedHeight(34);
         btn->setCursor(Qt::PointingHandCursor);
         connect(btn, &QPushButton::clicked, this, [this, toolId] { openTool(toolId); });
 
-        cl->addLayout(top);
-        cl->addWidget(d, 1);
-        cl->addSpacing(4);
+        cl->addLayout(top, 1);
         cl->addWidget(btn);
+
+        // --- Compact List Row ---
+        auto* row = new QFrame(m_listHost);
+        row->setObjectName("ToolListRow");
+        row->setFixedHeight(66);
+        auto* rl = new QHBoxLayout(row);
+        rl->setContentsMargins(14, 10, 14, 10);
+        rl->setSpacing(14);
+
+        auto* lBadge = new QLabel(row);
+        lBadge->setFixedSize(40, 40);
+        lBadge->setAlignment(Qt::AlignCenter);
+        lBadge->setStyleSheet(QString("background: %1; border-radius: 10px;").arg(badgeColor));
+
+        auto* lTextCol = new QVBoxLayout();
+        lTextCol->setSpacing(2);
+        auto* lh = new QLabel(heading, row);
+        lh->setObjectName("ToolCardTitle");
+        auto* ld = new QLabel(shortDesc, row);
+        ld->setObjectName("ToolCardDesc");
+        lTextCol->addWidget(lh);
+        lTextCol->addWidget(ld);
+
+        auto* lBtn = new QPushButton("Open", row);
+        lBtn->setObjectName("PrimaryButton");
+        lBtn->setFixedSize(88, 32);
+        lBtn->setCursor(Qt::PointingHandCursor);
+        connect(lBtn, &QPushButton::clicked, this, [this, toolId] { openTool(toolId); });
+
+        rl->addWidget(lBadge);
+        rl->addLayout(lTextCol, 1);
+        rl->addWidget(lBtn);
+
+        m_hubList->addWidget(row);
+
         ToolCardEntry entry;
-        entry.card = card;
-        entry.searchText = (heading + " " + desc + " " + keywords).toLower();
-        return entry;
+        entry.toolId = toolId;
+        entry.category = category;
+        entry.iconId = iconId;
+        entry.badgeColor = badgeColor;
+        entry.searchText = (heading + " " + shortDesc + " " + keywords).toLower();
+        entry.gridCard = card;
+        entry.listRow = row;
+        entry.gridIconLbl = badge;
+        entry.listIconLbl = lBadge;
+        m_hubCards.append(entry);
     };
 
-    m_hubCards.append(makeCard(&m_imgIcon,
-                               "Image to PDF",
-                               "Convert JPG, PNG, BMP, TIFF, and WEBP images into a PDF with preview, rotation, drag-and-drop reorder, page sizes, margins, and quality control.",
-                               "Open Image to PDF",
-                               PdfToolId::ImageToPdf));
+    addToolEntry(PdfToolId::ConvertDocument, ToolCategory::Convert, IconId::ConvertSwap, "#0D9488",
+                 "Document Converter",
+                 "Batch convert PDF ↔ TXT, DOCX, XLSX, CSV, PPTX → PDF, and HTML → PDF offline.",
+                 "Open Converter",
+                 "convert word doc docx excel xls xlsx csv powerpoint ppt pptx html web txt text batch");
 
-    m_hubCards.append(makeCard(&m_mergeIcon,
-                               "Merge PDFs",
-                               "Combine multiple PDF files losslessly into one document. Preview pages, see page counts, reorder by drag-and-drop, and preserve original files.",
-                               "Open Merge PDFs",
-                               PdfToolId::MergePdf));
+    addToolEntry(PdfToolId::ImageToPdf, ToolCategory::Create, IconId::Image, "#2563EB",
+                 "Image to PDF",
+                 "Turn JPG, PNG, BMP, TIFF, and WEBP images into clean PDFs with layout control.",
+                 "Open Image to PDF",
+                 "create jpg jpeg png bmp tiff webp photos");
 
-    m_hubCards.append(makeCard(&m_splitIcon,
-                               "Split PDF",
-                               "Extract selected pages, split by custom page ranges (e.g. 1-3, 5, 8-10), or split every N pages into a chosen output folder.",
-                               "Open Split PDF",
-                               PdfToolId::SplitPdf));
+    addToolEntry(PdfToolId::MergePdf, ToolCategory::Organize, IconId::Merge, "#7C3AED",
+                 "Merge PDFs",
+                 "Combine multiple PDFs losslessly with preview, page counts, and drag-and-drop.",
+                 "Open Merge PDFs",
+                 "combine join append");
 
-    m_hubCards.append(makeCard(&m_orgIcon,
-                               "Page Organizer",
-                               "Visual thumbnail grid with multi-select, drag-and-drop reordering, rotation, page deletion, extraction, and safe Save As New PDF.",
-                               "Open Page Organizer",
-                               PdfToolId::PageOrganizer));
+    addToolEntry(PdfToolId::SplitPdf, ToolCategory::Organize, IconId::Split, "#10B981",
+                 "Split PDF",
+                 "Extract selected pages, custom ranges (1-3, 5), or split every N pages.",
+                 "Open Split PDF",
+                 "extract separate divide");
 
-    m_hubCards.append(makeCard(&m_pdfToImgIcon,
-                               "PDF to Images",
-                               "Export PDF pages to PNG or JPG at 96/150/300 DPI with page ranges, or extract embedded original images losslessly.",
-                               "Open PDF to Images",
-                               PdfToolId::PdfToImages));
+    addToolEntry(PdfToolId::PageOrganizer, ToolCategory::Organize, IconId::Layers, "#0891B2",
+                 "Page Organizer",
+                 "Reorder, rotate, delete, preview, and extract pages in a visual thumbnail grid.",
+                 "Open Page Organizer",
+                 "reorder rearrange sort delete rotate thumbnail");
 
-    m_hubCards.append(makeCard(&m_compressIcon,
-                               "Compress PDF",
-                               "Reduce PDF file size with lossless stream compression or balanced image optimization, showing exact before/after savings.",
-                               "Open Compress PDF",
-                               PdfToolId::CompressPdf));
+    addToolEntry(PdfToolId::PdfToImages, ToolCategory::Convert, IconId::Image, "#6366F1",
+                 "PDF to Images",
+                 "Export pages to PNG/JPG at 96/150/300 DPI or extract embedded images.",
+                 "Open PDF to Images",
+                 "export png jpg jpeg extract pictures");
 
-    m_hubCards.append(makeCard(&m_rotateCropIcon,
-                               "Rotate & Crop",
-                               "Losslessly rotate pages (90°/180°/270°) or crop margins in mm with a live preview overlay and page range selection.",
-                               "Open Rotate && Crop",
-                               PdfToolId::RotateCrop));
+    addToolEntry(PdfToolId::CompressPdf, ToolCategory::Enhance, IconId::FitPage, "#16A34A",
+                 "Compress PDF",
+                 "Reduce PDF file size with lossless or balanced profiles and exact savings.",
+                 "Open Compress PDF",
+                 "shrink optimize reduce size");
 
-    m_hubCards.append(makeCard(&m_metadataIcon,
-                               "Metadata Editor",
-                               "View and edit PDF document properties including Title, Author, Subject, Keywords, Creator, and Producer.",
-                               "Open Metadata Editor",
-                               PdfToolId::Metadata));
+    addToolEntry(PdfToolId::RotateCrop, ToolCategory::Edit, IconId::RotateCw, "#D97706",
+                 "Rotate & Crop",
+                 "Losslessly rotate (90°/180°/270°) or crop margins with a live preview overlay.",
+                 "Open Rotate && Crop",
+                 "turn trim margins orientation");
 
-    m_hubCards.append(makeCard(&m_stampIcon,
-                               "Watermark & Page Numbers",
-                               "Add customizable diagonal text watermarks or formatted page numbers with opacity, color, position, and live preview.",
-                               "Open Watermark && Numbers",
-                               PdfToolId::StampPdf));
+    addToolEntry(PdfToolId::Metadata, ToolCategory::Edit, IconId::Info, "#0284C7",
+                 "Metadata Editor",
+                 "View and edit Title, Author, Subject, Keywords, Creator, and Producer.",
+                 "Open Metadata Editor",
+                 "properties info tags author title");
 
-    m_hubCards.append(makeCard(&m_protectIcon,
-                               "Protect & Unlock",
-                               "Encrypt PDFs with AES-256 passwords and print/copy/edit permissions, or unlock password-protected PDFs safely offline.",
-                               "Open Protect && Unlock",
-                               PdfToolId::ProtectPdf,
-                               "encrypt decrypt security lock password permission aes"));
+    addToolEntry(PdfToolId::StampPdf, ToolCategory::Enhance, IconId::Palette, "#9333EA",
+                 "Watermark & Numbers",
+                 "Add diagonal text watermarks or formatted page numbers with live preview.",
+                 "Open Watermark && Numbers",
+                 "stamp header footer page numbers");
 
-    m_hubCards.append(makeCard(&m_convertIcon,
-                               "Document Converter",
-                               "Batch convert PDF ↔ TXT, DOCX, XLSX, CSV, plus PPTX → PDF and HTML → PDF completely offline with clear layout notices.",
-                               "Open Document Converter",
-                               PdfToolId::ConvertDocument,
-                               "convert word doc docx excel xls xlsx csv powerpoint ppt pptx html web txt text batch"));
+    addToolEntry(PdfToolId::ProtectPdf, ToolCategory::Security, IconId::FilePdf, "#E11D48",
+                 "Protect & Unlock",
+                 "Encrypt PDFs with AES-256 passwords or unlock protected documents offline.",
+                 "Open Protect && Unlock",
+                 "encrypt decrypt security lock password permission aes");
 
-    root->addLayout(m_hubGrid);
+    root->addWidget(m_gridHost);
+    root->addWidget(m_listHost);
     root->addWidget(m_noResultsLabel);
+
+    // 5. Compact Quick Tips strip at the bottom
+    m_tipsCard = new QFrame(page);
+    m_tipsCard->setObjectName("QuickTipsCard");
+    auto* tipsLay = new QHBoxLayout(m_tipsCard);
+    tipsLay->setContentsMargins(18, 12, 18, 12);
+    tipsLay->setSpacing(12);
+    auto* tipBolt = new QLabel("⚡", m_tipsCard);
+    tipBolt->setStyleSheet("font-size: 16px; background: transparent;");
+    auto* tipTextCol = new QVBoxLayout();
+    tipTextCol->setSpacing(2);
+    auto* tipTitle = new QLabel("Quick Tips", m_tipsCard);
+    tipTitle->setStyleSheet("font-size: 12.5px; font-weight: 600; background: transparent;");
+    auto* tipBody = new QLabel(
+        "Use Ctrl+F to search · Ctrl+P to print · Ctrl+B to toggle sidebar · Mouse Back/Forward to navigate history · All processing stays 100% offline.",
+        m_tipsCard);
+    tipBody->setObjectName("SecondaryText");
+    tipBody->setStyleSheet("font-size: 12px; background: transparent;");
+    tipBody->setWordWrap(true);
+    tipTextCol->addWidget(tipTitle);
+    tipTextCol->addWidget(tipBody);
+    tipsLay->addWidget(tipBolt);
+    tipsLay->addLayout(tipTextCol, 1);
+    root->addWidget(m_tipsCard);
+
     root->addStretch(1);
 
     scroll->setWidget(page);
-    reflowHubGrid();
+    applyFilters();
     return scroll;
 }
 
-void ToolsHubWidget::filterTools(const QString& query) {
-    const QString needle = query.trimmed().toLower();
-    QStringList terms = needle.split(' ', Qt::SkipEmptyParts);
+void ToolsHubWidget::setViewMode(bool listMode) {
+    m_listMode = listMode;
+    m_gridToggleBtn->setChecked(!listMode);
+    m_listToggleBtn->setChecked(listMode);
+    m_gridHost->setVisible(!listMode);
+    m_listHost->setVisible(listMode);
+    applyFilters();
+}
+
+void ToolsHubWidget::applyFilters() {
+    const QString needle = m_searchEdit ? m_searchEdit->text().trimmed().toLower() : QString();
+    const QStringList terms = needle.split(' ', Qt::SkipEmptyParts);
     int visibleCount = 0;
+
     for (auto& entry : m_hubCards) {
-        bool match = true;
+        bool catMatch = (m_activeCategory == ToolCategory::All) || (entry.category == m_activeCategory);
+        bool textMatch = true;
         for (const QString& t : terms) {
             if (!entry.searchText.contains(t)) {
-                match = false;
+                textMatch = false;
                 break;
             }
         }
-        entry.card->setVisible(match);
-        if (match) ++visibleCount;
+        const bool show = catMatch && textMatch;
+        entry.gridCard->setVisible(show);
+        entry.listRow->setVisible(show);
+        if (show) ++visibleCount;
     }
+
     if (m_noResultsLabel) {
         m_noResultsLabel->setVisible(visibleCount == 0);
     }
-    m_hubCols = 0; // force reflow of visible cards
-    reflowHubGrid();
+    if (!m_listMode) {
+        m_hubCols = 0;
+        reflowHubGrid();
+    }
 }
 
 void ToolsHubWidget::reflowHubGrid() {
     if (!m_hubGrid || m_hubCards.isEmpty()) return;
     const int availW = m_hubScroll ? m_hubScroll->viewport()->width() : width();
     if (availW <= 0) return;
+
     int cols = 2;
-    if (availW < 560) {
+    if (availW < 620) {
         cols = 1;
     } else if (availW >= 960) {
         cols = 3;
@@ -288,12 +468,8 @@ void ToolsHubWidget::reflowHubGrid() {
     }
     int slot = 0;
     for (const auto& entry : m_hubCards) {
-        if (!entry.card->isVisibleTo(m_hubScroll ? m_hubScroll->widget() : this) &&
-            m_searchEdit && !m_searchEdit->text().trimmed().isEmpty()) {
-            continue;
-        }
-        if (entry.card->isHidden()) continue;
-        m_hubGrid->addWidget(entry.card, slot / cols, slot % cols);
+        if (entry.gridCard->isHidden()) continue;
+        m_hubGrid->addWidget(entry.gridCard, slot / cols, slot % cols);
         ++slot;
     }
 }
@@ -323,50 +499,28 @@ void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
         return;
     }
 
-    // Protect & Unlock intentionally receives the original encrypted file
     QString effectivePath = pdfPath;
     if (tool != PdfToolId::ProtectPdf && m_resolvePdfFn) {
         effectivePath = m_resolvePdfFn(pdfPath);
         if (effectivePath.isEmpty()) {
-            return; // User cancelled password prompt
+            return;
         }
     }
 
     m_stack->setCurrentIndex(static_cast<int>(tool));
     emit currentToolChanged(static_cast<int>(tool));
     switch (tool) {
-    case PdfToolId::MergePdf:
-        m_mergePdf->addPdfFiles({effectivePath});
-        break;
-    case PdfToolId::SplitPdf:
-        m_splitPdf->loadSourcePdf(effectivePath);
-        break;
-    case PdfToolId::PageOrganizer:
-        m_pageOrganizer->loadPdfPath(effectivePath);
-        break;
-    case PdfToolId::PdfToImages:
-        m_pdfToImages->loadSourcePdf(effectivePath);
-        break;
-    case PdfToolId::CompressPdf:
-        m_compressPdf->loadSourcePdf(effectivePath);
-        break;
-    case PdfToolId::RotateCrop:
-        m_rotateCrop->loadSourcePdf(effectivePath);
-        break;
-    case PdfToolId::Metadata:
-        m_metadata->loadSourcePdf(effectivePath);
-        break;
-    case PdfToolId::StampPdf:
-        m_stampPdf->loadSourcePdf(effectivePath);
-        break;
-    case PdfToolId::ProtectPdf:
-        m_protectPdf->loadSourcePdf(effectivePath);
-        break;
-    case PdfToolId::ConvertDocument:
-        m_convertDoc->loadSourcePdf(effectivePath);
-        break;
-    default:
-        break;
+    case PdfToolId::MergePdf:        m_mergePdf->addPdfFiles({effectivePath}); break;
+    case PdfToolId::SplitPdf:        m_splitPdf->loadSourcePdf(effectivePath); break;
+    case PdfToolId::PageOrganizer:   m_pageOrganizer->loadPdfPath(effectivePath); break;
+    case PdfToolId::PdfToImages:     m_pdfToImages->loadSourcePdf(effectivePath); break;
+    case PdfToolId::CompressPdf:     m_compressPdf->loadSourcePdf(effectivePath); break;
+    case PdfToolId::RotateCrop:      m_rotateCrop->loadSourcePdf(effectivePath); break;
+    case PdfToolId::Metadata:        m_metadata->loadSourcePdf(effectivePath); break;
+    case PdfToolId::StampPdf:        m_stampPdf->loadSourcePdf(effectivePath); break;
+    case PdfToolId::ProtectPdf:      m_protectPdf->loadSourcePdf(effectivePath); break;
+    case PdfToolId::ConvertDocument: m_convertDoc->loadSourcePdf(effectivePath); break;
+    default: break;
     }
 }
 
@@ -408,105 +562,164 @@ void ToolsHubWidget::setCloseOpenFileFn(std::function<bool(const QString&)> fn) 
 
 bool ToolsHubWidget::handleSaveShortcut() {
     switch (static_cast<PdfToolId>(m_stack->currentIndex())) {
-    case PdfToolId::PageOrganizer:
-        m_pageOrganizer->saveInPlace();
-        return true;
-    case PdfToolId::Metadata:
-        m_metadata->saveInPlace();
-        return true;
-    default:
-        return false;
+    case PdfToolId::PageOrganizer: m_pageOrganizer->saveInPlace(); return true;
+    case PdfToolId::Metadata:      m_metadata->saveInPlace(); return true;
+    default: return false;
     }
 }
 
 bool ToolsHubWidget::handleUndoShortcut() {
     switch (static_cast<PdfToolId>(m_stack->currentIndex())) {
-    case PdfToolId::ImageToPdf:
-        m_imageToPdf->undo();
-        return true;
-    case PdfToolId::MergePdf:
-        m_mergePdf->undo();
-        return true;
-    case PdfToolId::PageOrganizer:
-        m_pageOrganizer->undo();
-        return true;
-    default:
-        return false;
+    case PdfToolId::ImageToPdf:    m_imageToPdf->undo(); return true;
+    case PdfToolId::MergePdf:      m_mergePdf->undo(); return true;
+    case PdfToolId::PageOrganizer: m_pageOrganizer->undo(); return true;
+    default: return false;
     }
 }
 
 bool ToolsHubWidget::handleRedoShortcut() {
     switch (static_cast<PdfToolId>(m_stack->currentIndex())) {
-    case PdfToolId::ImageToPdf:
-        m_imageToPdf->redo();
-        return true;
-    case PdfToolId::MergePdf:
-        m_mergePdf->redo();
-        return true;
-    case PdfToolId::PageOrganizer:
-        m_pageOrganizer->redo();
-        return true;
-    default:
-        return false;
+    case PdfToolId::ImageToPdf:    m_imageToPdf->redo(); return true;
+    case PdfToolId::MergePdf:      m_mergePdf->redo(); return true;
+    case PdfToolId::PageOrganizer: m_pageOrganizer->redo(); return true;
+    default: return false;
     }
 }
 
 bool ToolsHubWidget::handleOpenShortcut() {
     switch (static_cast<PdfToolId>(m_stack->currentIndex())) {
-    case PdfToolId::ImageToPdf:
-        m_imageToPdf->promptAddImages();
-        return true;
-    case PdfToolId::MergePdf:
-        m_mergePdf->promptAddPdfs();
-        return true;
-    case PdfToolId::SplitPdf:
-        m_splitPdf->chooseSourcePdf();
-        return true;
-    case PdfToolId::PageOrganizer:
-        m_pageOrganizer->openSourcePdf();
-        return true;
-    case PdfToolId::PdfToImages:
-        m_pdfToImages->chooseSourcePdf();
-        return true;
-    case PdfToolId::CompressPdf:
-        m_compressPdf->chooseSourcePdf();
-        return true;
-    case PdfToolId::RotateCrop:
-        m_rotateCrop->chooseSourcePdf();
-        return true;
-    case PdfToolId::Metadata:
-        m_metadata->chooseSourcePdf();
-        return true;
-    case PdfToolId::StampPdf:
-        m_stampPdf->chooseSourcePdf();
-        return true;
-    case PdfToolId::ProtectPdf:
-        m_protectPdf->chooseSourcePdf();
-        return true;
-    case PdfToolId::ConvertDocument:
-        m_convertDoc->promptAddFiles();
-        return true;
-    case PdfToolId::Hub:
-    default:
-        return false;
+    case PdfToolId::ImageToPdf:      m_imageToPdf->promptAddImages(); return true;
+    case PdfToolId::MergePdf:        m_mergePdf->promptAddPdfs(); return true;
+    case PdfToolId::SplitPdf:        m_splitPdf->chooseSourcePdf(); return true;
+    case PdfToolId::PageOrganizer:   m_pageOrganizer->openSourcePdf(); return true;
+    case PdfToolId::PdfToImages:     m_pdfToImages->chooseSourcePdf(); return true;
+    case PdfToolId::CompressPdf:     m_compressPdf->chooseSourcePdf(); return true;
+    case PdfToolId::RotateCrop:      m_rotateCrop->chooseSourcePdf(); return true;
+    case PdfToolId::Metadata:        m_metadata->chooseSourcePdf(); return true;
+    case PdfToolId::StampPdf:        m_stampPdf->chooseSourcePdf(); return true;
+    case PdfToolId::ProtectPdf:      m_protectPdf->chooseSourcePdf(); return true;
+    case PdfToolId::ConvertDocument: m_convertDoc->promptAddFiles(); return true;
+    default: return false;
     }
 }
 
 void ToolsHubWidget::applyTheme(AppTheme theme) {
     const ThemePalette p = ThemeService::paletteFor(theme);
-    if (m_imgIcon)   m_imgIcon->setPixmap(Icons::get(IconId::Image, p.accent, 24).pixmap(24, 24));
-    if (m_mergeIcon) m_mergeIcon->setPixmap(Icons::get(IconId::Merge, p.accent, 24).pixmap(24, 24));
-    if (m_splitIcon) m_splitIcon->setPixmap(Icons::get(IconId::Split, p.accent, 24).pixmap(24, 24));
-    if (m_orgIcon)      m_orgIcon->setPixmap(Icons::get(IconId::Layers, p.accent, 24).pixmap(24, 24));
-    if (m_pdfToImgIcon)   m_pdfToImgIcon->setPixmap(Icons::get(IconId::Image, p.accent, 24).pixmap(24, 24));
-    if (m_compressIcon)   m_compressIcon->setPixmap(Icons::get(IconId::FitPage, p.accent, 24).pixmap(24, 24));
-    if (m_rotateCropIcon) m_rotateCropIcon->setPixmap(Icons::get(IconId::RotateCw, p.accent, 24).pixmap(24, 24));
-    if (m_metadataIcon)   m_metadataIcon->setPixmap(Icons::get(IconId::Info, p.accent, 24).pixmap(24, 24));
-    if (m_stampIcon)      m_stampIcon->setPixmap(Icons::get(IconId::Palette, p.accent, 24).pixmap(24, 24));
-    if (m_protectIcon)    m_protectIcon->setPixmap(Icons::get(IconId::FilePdf, p.accent, 24).pixmap(24, 24));
-    if (m_convertIcon)    m_convertIcon->setPixmap(Icons::get(IconId::ConvertSwap, p.accent, 24).pixmap(24, 24));
+
+    // Crisp white SVG icons inside colorful rounded-square badges
+    for (const auto& entry : m_hubCards) {
+        if (entry.gridIconLbl) {
+            entry.gridIconLbl->setPixmap(Icons::get(entry.iconId, Qt::white, 22).pixmap(22, 22));
+        }
+        if (entry.listIconLbl) {
+            entry.listIconLbl->setPixmap(Icons::get(entry.iconId, Qt::white, 20).pixmap(20, 20));
+        }
+    }
+
+    // Category pill icons (white when checked, secondary when idle)
+    if (m_catGroup) {
+        auto catIcon = [](ToolCategory c) -> IconId {
+            switch (c) {
+            case ToolCategory::All:      return IconId::LayoutGrid;
+            case ToolCategory::Convert:  return IconId::ConvertSwap;
+            case ToolCategory::Organize: return IconId::Layers;
+            case ToolCategory::Edit:     return IconId::Pen;
+            case ToolCategory::Enhance:  return IconId::Sparkles;
+            case ToolCategory::Security: return IconId::Shield;
+            case ToolCategory::Create:   return IconId::FilePlus;
+            }
+            return IconId::LayoutGrid;
+        };
+        for (int i = 0; i <= static_cast<int>(ToolCategory::Create); ++i) {
+            if (auto* btn = qobject_cast<QPushButton*>(m_catGroup->button(i))) {
+                btn->setIcon(Icons::getDual(catIcon(static_cast<ToolCategory>(i)),
+                                            p.textSecondary, Qt::white, 15));
+            }
+        }
+    }
+
+    // Grid / List toggle icons
+    if (m_gridToggleBtn) {
+        m_gridToggleBtn->setIcon(Icons::getDual(IconId::LayoutGrid, p.textSecondary, Qt::white, 14));
+    }
+    if (m_listToggleBtn) {
+        m_listToggleBtn->setIcon(Icons::getDual(IconId::ListView, p.textSecondary, Qt::white, 14));
+    }
+
+    // Search bar leading magnifying glass icon (added once, updated on theme change)
     if (m_searchEdit) {
-        m_searchEdit->setProperty("searchThemed", true);
+        const auto existing = m_searchEdit->findChildren<QAction*>("ToolsSearchIconAction");
+        for (QAction* act : existing) {
+            m_searchEdit->removeAction(act);
+            act->deleteLater();
+        }
+        auto* searchAct = m_searchEdit->addAction(
+            Icons::get(IconId::Search, p.textSecondary, 16), QLineEdit::LeadingPosition);
+        searchAct->setObjectName("ToolsSearchIconAction");
+    }
+
+    QString heroBg;
+    QString heroTitleColor;
+    QString heroSubColor;
+    QString tipBg;
+    if (theme == AppTheme::Dark) {
+        heroBg = "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #172038, stop:0.6 #1E294D, stop:1 #2B1F54)";
+        heroTitleColor = "#F8FAFC";
+        heroSubColor = "#CBD5E1";
+        tipBg = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1A1F2C, stop:1 #1E243B)";
+    } else if (theme == AppTheme::EyeComfort) {
+        heroBg = "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #EFE2CE, stop:1 #E3CFAF)";
+        heroTitleColor = "#2E251B";
+        heroSubColor = "#5C4D3B";
+        tipBg = "#EDE0CA";
+    } else {
+        heroBg = "qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #EFF4FF, stop:0.65 #E0E9FF, stop:1 #EDE9FE)";
+        heroTitleColor = "#0F172A";
+        heroSubColor = "#475569";
+        tipBg = "#F1F5F9";
+    }
+
+    if (m_hubPage) {
+        m_hubPage->setStyleSheet(QString(
+            "QFrame#ToolsHeroCard { background: %1; border: 1px solid %2; border-radius: 14px; }"
+            "QLabel#ToolsHeroTitle { font-size: 24px; font-weight: 700; color: %3; background: transparent; }"
+            "QLabel#ToolsHeroSubtitle { font-size: 13px; color: %4; background: transparent; }"
+            "QLineEdit#ToolsSearchBar {"
+            "  background: %11; color: %6; border: 1px solid %2; border-radius: 12px;"
+            "  padding: 0 12px 0 6px; font-size: 13px;"
+            "}"
+            "QLineEdit#ToolsSearchBar:focus { border: 1.5px solid %7; background: %5; }"
+            "QPushButton#CategoryPill {"
+            "  background: %8; color: %9; border: 1px solid %2; border-radius: 16px;"
+            "  padding: 0 16px; font-size: 12.5px; font-weight: 500;"
+            "}"
+            "QPushButton#CategoryPill:hover { border-color: %7; color: %7; }"
+            "QPushButton#CategoryPill:checked { background: %7; color: #FFFFFF; border-color: %7; font-weight: 600; }"
+            "QFrame#ViewToggleWrap { background: %8; border: 1px solid %2; border-radius: 9px; }"
+            "QPushButton#ViewToggleBtn {"
+            "  background: transparent; color: %9; border: none; border-radius: 6px;"
+            "  padding: 0 12px; font-size: 12px; font-weight: 500;"
+            "}"
+            "QPushButton#ViewToggleBtn:checked { background: %7; color: #FFFFFF; font-weight: 600; }"
+            "QFrame#ToolCard, QFrame#ToolListRow {"
+            "  background: %8; border: 1px solid %2; border-radius: 12px;"
+            "}"
+            "QFrame#ToolCard:hover, QFrame#ToolListRow:hover { border-color: %7; }"
+            "QLabel#ToolCardTitle { font-size: 14.5px; font-weight: 600; color: %6; background: transparent; }"
+            "QLabel#ToolCardDesc { font-size: 12px; color: %9; background: transparent; }"
+            "QLabel#ToolCardChev { font-size: 18px; color: %9; background: transparent; padding-left: 4px; }"
+            "QFrame#QuickTipsCard { background: %10; border: 1px solid %2; border-radius: 12px; }"
+        ).arg(heroBg,
+              p.border.name(),
+              heroTitleColor,
+              heroSubColor,
+              p.surfaceBg.name(),
+              p.textPrimary.name(),
+              p.accent.name(),
+              p.surfaceBg.name(),
+              p.textSecondary.name(),
+              tipBg,
+              theme == AppTheme::Dark ? "rgba(15, 23, 42, 0.72)" : p.surfaceBg.name()));
     }
 
     m_imageToPdf->applyTheme(theme);
