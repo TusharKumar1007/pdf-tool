@@ -2,8 +2,26 @@
 
 A fast, modern, offline-first desktop PDF productivity application built with **C++20**, **Qt 6 Widgets**, **PDFium**, and **QPDF**.
 
-> **Version:** `v2.1.0` (Windows 10 1809+ / Windows 11 x64)  
+> **Version:** `v2.2.0` (Windows 10 1809+ / Windows 11 x64)  
 > **Privacy:** 100% offline processing — no uploads, no telemetry, no accounts.
+
+![PDF Studio Reader & Annotations](docs/screenshots/reader-annotations.jpg)
+
+---
+
+## Screenshots
+
+| Outline (Bookmarks) & Dark Mode | PDF Tools Hub |
+| :---: | :---: |
+| ![Outline and Dark Mode](docs/screenshots/reader-outline.png) | ![PDF Tools Hub](docs/screenshots/tools-hub.png) |
+
+| Page Organizer | Print Dialog |
+| :---: | :---: |
+| ![Page Organizer](docs/screenshots/page-organizer.jpg) | ![Fluent Print Dialog](docs/screenshots/print-dialog.jpg) |
+
+| Eye Comfort Reading Mode |
+| :---: |
+| ![Eye Comfort Mode](docs/screenshots/eye-comfort-mode.jpg) |
 
 ---
 
@@ -21,6 +39,12 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Lazy Thumbnail Sidebar:** Viewport-driven rendering; select and press `Enter` to jump
 - **Text Search (`Ctrl+F`):** Async word/phrase search, Match Case, Whole Word, match count, `Enter` (next) / `Shift+Enter` (previous), centers exact match rect even at high zoom, smooth merged-line highlight overlays
 - **Password-Protected PDFs:** Clean password prompt on open
+- **Bookmarks / Table of Contents (`Outline` tab):** Async PDFium outline tree with right-aligned page numbers, click-to-jump navigation, and resizable left panel (`Pages` | `Outline` | `Notes`)
+- **Native Printing (`Ctrl+P`):** Custom theme-aware Fluent Print dialog defaulting to **Microsoft Print to PDF**, supporting **All Pages**, **Current Page**, **Custom Range**, **Orientation** (`Portrait`/`Landscape`), **Copies**, borderless full-page PDF export, and atomic temp-file cancellation (no 0-byte or half-printed leftovers)
+- **Browser-Style Mouse Side Buttons:** Back/Forward thumb buttons navigate across views, PDF tabs, and tools
+- **PDFgear-Style Text Selection & Copy:** Automatic `I-beam` cursor, double-click word selection, `Ctrl+C`, and translucent rounded floating popup with **Copy**, **Highlight**, **Underline**, **Strikethrough** (with clickable custom color dots), and **Remove Markup**
+- **Annotations & Compliant `/Annots` Saving:** Collapsible **`Annotate`** toolbar (Highlight, Underline, Strikethrough, Sticky Note, styled Text Box with size/Bold/Italic/Underline/align/color, Freehand Ink with color-matched pencil cursor, Rectangle, Ellipse, Line, Eraser), drag-to-move without switching mode, `Notes` panel with color-dot recoloring & delete, `Ctrl+Z` / `Ctrl+Y` undo/redo, **Save In-Place** / **Save As…** with ISO 32000-1 `/AP` appearance streams (preserves `/Link` hyperlinks)
+- **Output Notification Popup:** Bottom-right card with **Open**, **Show in Folder**, and **"Don't show this message again"** (re-enable anytime in Settings)
 - **Document Info:** Metadata, PDF version, page count, and file size
 - **UI Themes:** Light Mode, Dark Mode, and Eye Comfort Mode with native DWM dark titlebar, rounded Fluent-style dropdown/context menus, and custom app icon (`assets/icons/app.ico`)
 
@@ -98,7 +122,7 @@ pwsh -File scripts/package.ps1
 - Portable zip output: `out/PdfStudio-win64-portable.zip`
 - Inno Setup installer script: `installer/installer.iss` → compiles to **`out/pdf_studio_setup.exe`** (automatically invoked if `ISCC.exe` is installed, or open `installer/installer.iss` in Inno Setup Compiler and press **Compile**).
 
-> **OS Architecture Note:** The `v2.1.0` release builds with official **Qt 6.8.2 x64**, **PDFium win-x64**, and **QPDF msvc64**, targeting **64-bit Windows 10 (1809+) and Windows 11**. A 64-bit executable cannot run on 32-bit Windows; see `installer/installer_x86_legacy_template.iss` for a future separate 32-bit build template.
+> **OS Architecture Note:** The primary `main` branch builds **64-bit Windows 10 (1809+) / 11** binaries using **Qt 6.8.2 x64**, **PDFium win-x64**, and **QPDF msvc64**. An isolated **32-bit (x86)** build is maintained separately on branch **`studio_32_bit`** using **Qt 5.15.2 (`win32_msvc2019`)**, **PDFium win-x86**, and **QPDF msvc32**, producing **`out/pdf_studio_x86_setup.exe`** and **`out/PdfStudio-win32-portable.zip`**.
 
 ---
 

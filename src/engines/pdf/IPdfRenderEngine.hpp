@@ -37,6 +37,20 @@ struct SearchOptions {
     bool wholeWord = false;
 };
 
+struct TocItem {
+    QString title;
+    int pageIndex = -1; // 0-based page index, or -1 if no destination
+    QVector<TocItem> children;
+};
+
+struct TextSelectionInfo {
+    int pageIndex = -1;
+    int startChar = -1;
+    int charCount = 0;
+    QString text;
+    QVector<QRectF> quadRects; // PDF page-space rects (bottom-left origin), merged per line
+};
+
 struct DocumentInfo {
     uint64_t docId = 0;
     QString filePath;
@@ -56,6 +70,7 @@ public:
     virtual Result<QVector<SearchMatch>> searchText(uint64_t docId,
                                                     const QString& query,
                                                     const SearchOptions& options) = 0;
+    virtual Result<QVector<TocItem>> getTableOfContents(uint64_t docId) = 0;
 };
 
 } // namespace pdfstudio

@@ -5,6 +5,7 @@
 #include <QColor>
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 #include <fpdf_doc.h>
 #include <fpdf_text.h>
 #include <fpdfview.h>
@@ -376,6 +377,145 @@ Result<QVector<SearchMatch>> PdfiumEngine::searchText(uint64_t docId,
     }
 
     return Result<QVector<SearchMatch>>::ok(std::move(matches));
+}
+
+namespace {
+void collectBookmarksRecursive(FPDF_DOCUMENT doc,
+                               FPDF_BOOKMARK parent,
+                               int depth,
+                               std::unordered_set<void*>& visited,
+                               QVector<TocItem>& out) {
+    constexpr int kMaxTocDepth = 16;
+    if (depth >= kMaxTocDepth) {
+        return;
+    }
+
+    FPDF_BOOKMARK bm = FPDFBookmark_GetFirstChild(doc, parent);
+    while (bm) {
+        void* raw = static_cast<void*>(bm);
+        if (visited.count(raw) > 0) {
+            break; // Guard against malformed circular bookmark references
+        }
+        visited.insert(raw);
+
+        TocItem item;
+        const unsigned long titleBytes = FPDFBookmark_GetTitle(bm, nullptr, 0);
+        if (titleBytes > 2) {
+            QByteArray buf(static_cast<int>(titleBytes), '\0');
+            FPDFBookmark_GetTitle(bm, buf.data(), titleBytes);
+            const auto* utf16 = reinterpret_cast<const char16_t*>(buf.constData());
+            item.title = QString::fromUtf16(utf16, static_cast<int>(titleBytes / 2))
+                             .trimmed()
+                             .remove(QChar('\0'));
+        }
+        if (item.title.isEmpty()) {
+            item.title = QStringLiteral("Untitled");
+        }
+
+        FPDF_DEST dest = FPDFBookmark_GetDest(doc, bm);
+        if (!dest) {
+            FPDF_ACTION action = FPDFBookmark_GetAction(bm);
+            if (action && FPDFAction_GetType(action) == PDFACTION_GOTO) {
+                dest = FPDFAction_GetDest(doc, action);
+            }
+        }
+        if (dest) {
+            item.pageIndex = FPDFDest_GetDestPageIndex(doc, dest);
+        }
+
+        collectBookmarksRecursive(doc, bm, depth + 1, visited, item.children);
+        out.append(std::move(item));
+
+        bm = FPDFBookmark_GetNextSibling(doc, bm);
+    }
+}
+} // namespace
+
+Result<QVector<TocItem>> PdfiumEngine::getTableOfContents(uint64_t docId) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_docs.find(docId);
+    if (it == m_docs.end() || !it->second.handle) {
+        return Result<QVector<TocItem>>::err("DOC_CLOSED", "Document is no longer open.");
+    }
+
+    auto doc = static_cast<FPDF_DOCUMENT>(it->second.handle);
+    QVector<TocItem> items;
+    std::unordered_set<void*> visited;
+    collectBookmarksRecursive(doc, nullptr, 0, visited, items);
+    return Result<QVector<TocItem>>::ok(std::move(items));
+}
+
+int PdfiumEngine::charIndexAtPos(uint64_t docId, int pageIndex, QPointF pdfPos, double tolerance) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_docs.find(docId);
+    if (it == m_docs.end() || !it->second.handle ||
+        pageIndex < 0 || pageIndex >= it->second.pageCount) {
+        return -1;
+    }
+
+    auto doc = static_cast<FPDF_DOCUMENT>(it->second.handle);
+    FPDF_PAGE page = FPDF_LoadPage(doc, pageIndex);
+    if (!page) return -1;
+    FPDF_TEXTPAGE textPage = FPDFText_LoadPage(page);
+    int idx = -1;
+    if (textPage) {
+        idx = FPDFText_GetCharIndexAtPos(textPage, pdfPos.x(), pdfPos.y(), tolerance, tolerance);
+        FPDFText_ClosePage(textPage);
+    }
+    FPDF_ClosePage(page);
+    return idx >= 0 ? idx : -1;
+}
+
+TextSelectionInfo PdfiumEngine::getTextSelection(uint64_t docId, int pageIndex, int charA, int charB) {
+    TextSelectionInfo info;
+    if (charA < 0 || charB < 0) return info;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_docs.find(docId);
+    if (it == m_docs.end() || !it->second.handle ||
+        pageIndex < 0 || pageIndex >= it->second.pageCount) {
+        return info;
+    }
+
+    auto doc = static_cast<FPDF_DOCUMENT>(it->second.handle);
+    FPDF_PAGE page = FPDF_LoadPage(doc, pageIndex);
+    if (!page) return info;
+    FPDF_TEXTPAGE textPage = FPDFText_LoadPage(page);
+    if (!textPage) {
+        FPDF_ClosePage(page);
+        return info;
+    }
+
+    const int total = FPDFText_CountChars(textPage);
+    if (total > 0) {
+        const int start = std::clamp(std::min(charA, charB), 0, total - 1);
+        const int end = std::clamp(std::max(charA, charB), 0, total - 1);
+        const int count = end - start + 1;
+        info.pageIndex = pageIndex;
+        info.startChar = start;
+        info.charCount = count;
+
+        std::vector<unsigned short> buf(static_cast<size_t>(count) + 1, 0);
+        const int copied = FPDFText_GetText(textPage, start, count, buf.data());
+        if (copied > 1) {
+            info.text = QString::fromUtf16(reinterpret_cast<const char16_t*>(buf.data()), copied - 1);
+        }
+
+        const int rectCount = FPDFText_CountRects(textPage, start, count);
+        QVector<QRectF> rawRects;
+        rawRects.reserve(std::max(0, rectCount));
+        for (int r = 0; r < rectCount; ++r) {
+            double left = 0, top = 0, right = 0, bottom = 0;
+            if (FPDFText_GetRect(textPage, r, &left, &top, &right, &bottom)) {
+                rawRects.append(QRectF(QPointF(left, bottom), QPointF(right, top)));
+            }
+        }
+        info.quadRects = mergeSameLineRects(rawRects);
+    }
+
+    FPDFText_ClosePage(textPage);
+    FPDF_ClosePage(page);
+    return info;
 }
 
 } // namespace pdfstudio

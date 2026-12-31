@@ -114,6 +114,19 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
     });
     form->addRow("Render Cache Limit:", m_cacheMBSpin);
 
+    auto* showPopupCheck = new QCheckBox("Show bottom-right popup after saving/exporting files", card);
+    showPopupCheck->setChecked(m_settings->showOutputPopup());
+    connect(showPopupCheck, &QCheckBox::toggled, this, [this](bool on) {
+        m_settings->setShowOutputPopup(on);
+        m_settings->sync();
+    });
+    connect(m_settings, &SettingsService::outputPopupSettingChanged, showPopupCheck, [showPopupCheck](bool on) {
+        showPopupCheck->blockSignals(true);
+        showPopupCheck->setChecked(on);
+        showPopupCheck->blockSignals(false);
+    });
+    form->addRow("Output Notifications:", showPopupCheck);
+
     root->addWidget(card);
 
     auto* aboutCard = new QFrame(this);
@@ -123,7 +136,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
     auto* aboutTitle = new QLabel("About PDF Studio", aboutCard);
     aboutTitle->setObjectName("SectionTitle");
     auto* aboutBody = new QLabel(
-        "Version 2.1.0\n"
+        "Version 2.2.0\n"
         "Engine: C++20 · Qt 6.8.2 (LGPL v3) · PDFium (BSD/Apache-2.0) · QPDF (Apache-2.0)\n"
         "Offline-first: all document processing stays strictly on your device.",
         aboutCard);

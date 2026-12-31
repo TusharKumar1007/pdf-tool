@@ -38,7 +38,21 @@ enum class IconId {
     ArrowDown,
     Palette,
     Undo,
-    Redo
+    Redo,
+    Printer,
+    Bookmark,
+    Pointer,
+    Highlighter,
+    Underline,
+    Strikethrough,
+    StickyNote,
+    TypeText,
+    Pen,
+    Square,
+    Circle,
+    LineShape,
+    Save,
+    Eraser
 };
 
 /**

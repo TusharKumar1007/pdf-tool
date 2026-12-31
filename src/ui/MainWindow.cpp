@@ -17,6 +17,7 @@
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QMouseEvent>
 #include <QShortcut>
 #include <QSpinBox>
 #include <QStatusBar>
@@ -201,6 +202,9 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     m_toast = new ToastBanner(rightContainer);
     rightLayout->addWidget(m_toast);
 
+    m_outputPopup = new OutputPopup(m_settings, this);
+    connect(m_outputPopup, &OutputPopup::openFileRequested, this, &MainWindow::openPdfFile);
+
     m_stack = new QStackedWidget(rightContainer);
     m_stack->setMinimumSize(0, 0);
     m_homeWidget = new HomeWidget(m_settings, m_stack);
@@ -236,6 +240,22 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     connect(m_readerWidget, &ReaderWidget::tabCountChanged, this, [this](int) {
         setSidebarVisible(m_sidebar->isVisible());
     });
+    connect(m_readerWidget, &ReaderWidget::currentDocumentChanged, this, [this](const QString&) {
+        if (static_cast<NavPage>(m_stack->currentIndex()) == NavPage::Reader) {
+            recordNavHistory();
+        }
+    });
+    connect(m_toolsWidget, &ToolsHubWidget::currentToolChanged, this, [this](int) {
+        if (static_cast<NavPage>(m_stack->currentIndex()) == NavPage::Tools) {
+            recordNavHistory();
+        }
+    });
+    connect(m_readerWidget, &ReaderWidget::notifyRequested, this, [this](const QString& msg, int lvl) {
+        m_toast->showMessage(msg, static_cast<ToastBanner::Level>(lvl), lvl == 3 ? 6500 : 4000);
+    });
+    connect(m_readerWidget, &ReaderWidget::fileExported, this, [this](const QString& path, const QString& subtitle) {
+        m_outputPopup->showForFile(path, subtitle);
+    });
     connect(m_homeWidget, &HomeWidget::openPdfRequested, this, &MainWindow::promptOpenPdf);
     connect(m_homeWidget, &HomeWidget::openRecentRequested, this, &MainWindow::openPdfFile);
     connect(m_homeWidget, &HomeWidget::openToolRequested, this, [this](int toolId) {
@@ -254,7 +274,10 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     m_toolsWidget->setSaveBackFn([this](const QString& tempPath) {
         return saveBackProtectedTemp(tempPath);
     });
-    connect(m_toolsWidget, &ToolsHubWidget::openGeneratedPdfRequested, this, &MainWindow::openPdfFile);
+    connect(m_toolsWidget, &ToolsHubWidget::openGeneratedPdfRequested, this, [this](const QString& path) {
+        openPdfFile(path);
+        m_outputPopup->showForFile(path, "PDF Created");
+    });
     connect(m_toolsWidget, &ToolsHubWidget::notifyRequested, this, [this](const QString& msg, int lvl) {
         m_toast->showMessage(msg, static_cast<ToastBanner::Level>(lvl), lvl == 3 ? 6500 : 4000);
     });
@@ -270,6 +293,7 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
         m_readerWidget->applyTheme(theme);
         m_toolsWidget->applyTheme(theme);
         m_toast->applyTheme(theme);
+        m_outputPopup->applyTheme(theme);
         m_floatingSidebarBtn->setIcon(Icons::get(IconId::PanelLeft, p.textPrimary, 16));
     };
     applyAllThemes(m_settings->theme());
@@ -346,6 +370,10 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
             });
 
     setupShortcuts();
+    recordNavHistory();
+    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) {
+        app->installEventFilter(this);
+    }
 
     // Optional startup reopen
     if (m_settings->rememberLastDocument()) {
@@ -373,6 +401,12 @@ void MainWindow::setupShortcuts() {
         if (auto* tab = m_readerWidget->currentTab()) {
             navigateTo(NavPage::Reader);
             tab->activateSearch();
+        }
+    });
+    connect(new QShortcut(QKeySequence::Print, this), &QShortcut::activated, this, [this] {
+        if (auto* tab = m_readerWidget->currentTab()) {
+            navigateTo(NavPage::Reader);
+            tab->printDocument();
         }
     });
     connect(new QShortcut(QKeySequence::ZoomIn, this), &QShortcut::activated, this, [this] {
@@ -406,20 +440,47 @@ void MainWindow::setupShortcuts() {
         if (canNavigateWithArrows()) m_readerWidget->currentTab()->nextPage();
     });
 
-    auto canUseToolUndoRedo = [this]() {
-        if (static_cast<NavPage>(m_stack->currentIndex()) != NavPage::Tools) return false;
+    auto canUseUndoRedo = [this]() {
         QWidget* fw = QApplication::focusWidget();
         if (qobject_cast<QLineEdit*>(fw) || qobject_cast<QAbstractSpinBox*>(fw)) return false;
-        return true;
+        const auto page = static_cast<NavPage>(m_stack->currentIndex());
+        return page == NavPage::Tools || (page == NavPage::Reader && m_readerWidget->currentTab());
     };
-    connect(new QShortcut(QKeySequence::Undo, this), &QShortcut::activated, this, [this, canUseToolUndoRedo] {
-        if (canUseToolUndoRedo()) m_toolsWidget->handleUndoShortcut();
+    connect(new QShortcut(QKeySequence::Undo, this), &QShortcut::activated, this, [this, canUseUndoRedo] {
+        if (!canUseUndoRedo()) return;
+        const auto page = static_cast<NavPage>(m_stack->currentIndex());
+        if (page == NavPage::Tools) {
+            m_toolsWidget->handleUndoShortcut();
+        } else if (auto* tab = m_readerWidget->currentTab()) {
+            tab->undoAnnotation();
+        }
     });
-    connect(new QShortcut(QKeySequence::Redo, this), &QShortcut::activated, this, [this, canUseToolUndoRedo] {
-        if (canUseToolUndoRedo()) m_toolsWidget->handleRedoShortcut();
+    connect(new QShortcut(QKeySequence::Redo, this), &QShortcut::activated, this, [this, canUseUndoRedo] {
+        if (!canUseUndoRedo()) return;
+        const auto page = static_cast<NavPage>(m_stack->currentIndex());
+        if (page == NavPage::Tools) {
+            m_toolsWidget->handleRedoShortcut();
+        } else if (auto* tab = m_readerWidget->currentTab()) {
+            tab->redoAnnotation();
+        }
     });
-    connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), this), &QShortcut::activated, this, [this, canUseToolUndoRedo] {
-        if (canUseToolUndoRedo()) m_toolsWidget->handleRedoShortcut();
+    connect(new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), this), &QShortcut::activated, this, [this, canUseUndoRedo] {
+        if (!canUseUndoRedo()) return;
+        const auto page = static_cast<NavPage>(m_stack->currentIndex());
+        if (page == NavPage::Tools) {
+            m_toolsWidget->handleRedoShortcut();
+        } else if (auto* tab = m_readerWidget->currentTab()) {
+            tab->redoAnnotation();
+        }
+    });
+    connect(new QShortcut(QKeySequence::Copy, this), &QShortcut::activated, this, [this] {
+        QWidget* fw = QApplication::focusWidget();
+        if (qobject_cast<QLineEdit*>(fw) || qobject_cast<QAbstractSpinBox*>(fw)) return;
+        if (static_cast<NavPage>(m_stack->currentIndex()) == NavPage::Reader) {
+            if (auto* tab = m_readerWidget->currentTab()) {
+                tab->copySelectedText();
+            }
+        }
     });
 }
 
@@ -455,6 +516,64 @@ void MainWindow::navigateTo(NavPage page) {
     const bool sidebarShown = m_sidebar->isVisible();
     const bool showFallbackReveal = !sidebarShown && (page != NavPage::Reader || m_readerWidget->tabCount() == 0);
     m_floatingSidebarBtn->setVisible(showFallbackReveal && !isFullScreen());
+    recordNavHistory();
+}
+
+void MainWindow::recordNavHistory() {
+    if (m_restoringHistory) {
+        return;
+    }
+    NavEntry entry;
+    entry.page = static_cast<NavPage>(m_stack->currentIndex());
+    if (entry.page == NavPage::Tools) {
+        entry.toolId = m_toolsWidget->currentToolId();
+    } else if (entry.page == NavPage::Reader) {
+        if (auto* tab = m_readerWidget->currentTab()) {
+            entry.docPath = tab->info().filePath;
+        }
+    }
+    if (m_navIndex >= 0 && m_navIndex < m_navHistory.size() && m_navHistory[m_navIndex] == entry) {
+        return;
+    }
+    // Truncate forward stack when branching to a new destination (like a browser)
+    if (m_navIndex + 1 < m_navHistory.size()) {
+        m_navHistory.resize(m_navIndex + 1);
+    }
+    m_navHistory.append(std::move(entry));
+    constexpr int kMaxHistory = 50;
+    if (m_navHistory.size() > kMaxHistory) {
+        m_navHistory.removeFirst();
+    }
+    m_navIndex = static_cast<int>(m_navHistory.size()) - 1;
+}
+
+void MainWindow::applyNavEntry(const NavEntry& entry) {
+    m_restoringHistory = true;
+    if (entry.page == NavPage::Tools) {
+        m_toolsWidget->openTool(static_cast<PdfToolId>(entry.toolId));
+    } else if (entry.page == NavPage::Reader && !entry.docPath.isEmpty()) {
+        m_readerWidget->focusIfAlreadyOpen(entry.docPath);
+    }
+    m_stack->setCurrentIndex(static_cast<int>(entry.page));
+    m_sidebar->setActivePage(entry.page);
+    const bool sidebarShown = m_sidebar->isVisible();
+    const bool showFallbackReveal = !sidebarShown && (entry.page != NavPage::Reader || m_readerWidget->tabCount() == 0);
+    m_floatingSidebarBtn->setVisible(showFallbackReveal && !isFullScreen());
+    m_restoringHistory = false;
+}
+
+void MainWindow::navigateHistoryBack() {
+    if (m_navIndex > 0) {
+        --m_navIndex;
+        applyNavEntry(m_navHistory[m_navIndex]);
+    }
+}
+
+void MainWindow::navigateHistoryForward() {
+    if (m_navIndex + 1 < m_navHistory.size()) {
+        ++m_navIndex;
+        applyNavEntry(m_navHistory[m_navIndex]);
+    }
 }
 
 void MainWindow::setSidebarVisible(bool visible) {
@@ -481,6 +600,32 @@ void MainWindow::toggleFullScreen() {
         m_readerWidget->setSidebarVisibleState(false);
         statusBar()->hide();
         showFullScreen();
+    }
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::MouseButtonPress) {
+        auto* me = static_cast<QMouseEvent*>(event);
+        const Qt::MouseButton btn = me->button();
+        if (btn == Qt::BackButton || btn == Qt::ForwardButton) {
+            auto* w = qobject_cast<QWidget*>(watched);
+            if (w && w->window() == this) {
+                if (btn == Qt::BackButton) {
+                    navigateHistoryBack();
+                } else {
+                    navigateHistoryForward();
+                }
+                return true;
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    if (m_outputPopup && m_outputPopup->isVisible()) {
+        m_outputPopup->repositionInParent();
     }
 }
 

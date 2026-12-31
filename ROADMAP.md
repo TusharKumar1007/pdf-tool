@@ -33,13 +33,14 @@ Every stage must be built, tested, benchmarked, documented, and **explicitly app
 - [x] Watermarks & page numbering (with live HiDPI preview)
 - [x] Password protection (AES-256 encrypt/unlock, password-first verify, universal protected-PDF editing across all tools with re-encrypted save-back)
 
-## Stage 3 — Reading & Annotation *(Current — Ready to Plan)*
-- Highlight, underline, strikethrough, sticky notes, text boxes, freehand ink, shapes
-- Bookmarks & Table of Contents sidebar navigation
-- Annotation management panel & saving compliant PDF annotations
-- Native printing dialog
+## Stage 3 — Reading & Annotation *(Complete — v2.2.0)*
+- [x] Highlight, underline, strikethrough (with PDFium text-snapped selection & Multiply blending), sticky notes, styled text boxes (size/Bold/Italic/Underline/align/color, mode-free drag & edit/delete), freehand ink (pencil cursor + eraser), shapes (rectangle, ellipse, line)
+- [x] Bookmarks & Table of Contents (`Outline`) resizable sidebar navigation
+- [x] Annotations (`Notes`) management panel with recoloring, click-to-jump, undo/redo, and ISO 32000-1 `/Annots` + `/AP` saving
+- [x] Fluent native printing dialog (`All Pages`, `Current Page`, `Custom Range`, `Orientation`, `Copies`, temp-file cancel safety)
+- [x] Browser-style mouse side-button navigation history & bottom-right output popup (`Show in Folder` + Settings toggle)
 
-## Stage 4 — Document Conversion
+## Stage 4 — Document Conversion *(Current — Ready to Plan)*
 - PDF ↔ TXT, PDF ↔ DOCX, PDF ↔ Excel, PPTX → PDF, HTML → PDF
 - Batch conversion with clear formatting-limitation notices
 

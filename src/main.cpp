@@ -45,7 +45,7 @@ void bringWindowToFront(QWidget* window) {
 int main(int argc, char* argv[]) {
     QCoreApplication::setOrganizationName("PDFStudio");
     QCoreApplication::setApplicationName("PDF Studio");
-    QCoreApplication::setApplicationVersion("2.1.0");
+    QCoreApplication::setApplicationVersion("2.2.0");
 
     QApplication app(argc, argv);
     app.setWindowIcon(QIcon(":/icons/app.ico"));

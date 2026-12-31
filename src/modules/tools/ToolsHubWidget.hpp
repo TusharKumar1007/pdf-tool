@@ -45,6 +45,7 @@ public:
 
     void openTool(PdfToolId tool);
     void openToolWithPdf(PdfToolId tool, const QString& pdfPath);
+    [[nodiscard]] int currentToolId() const { return m_stack ? m_stack->currentIndex() : 0; }
     void applyTheme(AppTheme theme);
     void setFileOpenChecker(std::function<bool(const QString&)> fn);
     void setCloseOpenFileFn(std::function<bool(const QString&)> fn);
@@ -60,6 +61,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 signals:
+    void currentToolChanged(int toolId);
     void openGeneratedPdfRequested(const QString& pdfPath);
     void notifyRequested(const QString& message, int level);
 

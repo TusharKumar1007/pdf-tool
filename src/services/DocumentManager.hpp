@@ -38,6 +38,7 @@ public:
     void setActiveGeneration(uint64_t docId, uint64_t generation, bool thumbnails);
 
     void extractPageTextAsync(uint64_t docId, int pageIndex);
+    void getTableOfContentsAsync(uint64_t docId);
     PdfiumEngine* renderEngine() { return &m_engine; }
 
 signals:
@@ -46,6 +47,7 @@ signals:
     void pageRendered(uint64_t docId, int pageIndex, int scaleKey, pdfstudio::ReadingMode mode, bool isThumbnail, uint64_t generation);
     void pageRenderFailed(uint64_t docId, int pageIndex, QString message);
     void pageTextExtracted(uint64_t docId, int pageIndex, QString text);
+    void tableOfContentsLoaded(uint64_t docId, QVector<pdfstudio::TocItem> items);
 
 private:
     void workerLoop();

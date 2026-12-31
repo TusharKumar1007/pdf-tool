@@ -249,11 +249,13 @@ void ToolsHubWidget::openTool(PdfToolId tool) {
     if (tool == PdfToolId::Hub) {
         reflowHubGrid();
     }
+    emit currentToolChanged(static_cast<int>(tool));
 }
 
 void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
     if (pdfPath.isEmpty()) {
         m_stack->setCurrentIndex(static_cast<int>(tool));
+        emit currentToolChanged(static_cast<int>(tool));
         return;
     }
 
@@ -267,6 +269,7 @@ void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
     }
 
     m_stack->setCurrentIndex(static_cast<int>(tool));
+    emit currentToolChanged(static_cast<int>(tool));
     switch (tool) {
     case PdfToolId::MergePdf:
         m_mergePdf->addPdfFiles({effectivePath});

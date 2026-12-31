@@ -174,6 +174,69 @@ const char* svgBodyFor(IconId id) {
             <path d="m15 14 5-5-5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
             <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>
         )";
+    case IconId::Printer:
+        return R"(
+            <path d="M7 8V4.2A1.2 1.2 0 0 1 8.2 3h7.6A1.2 1.2 0 0 1 17 4.2V8" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <path d="M7 17H5.2A2.2 2.2 0 0 1 3 14.8v-4.6A2.2 2.2 0 0 1 5.2 8h13.6A2.2 2.2 0 0 1 21 10.2v4.6a2.2 2.2 0 0 1-2.2 2.2H17" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <rect x="7" y="14" width="10" height="7" rx="1.2" stroke="currentColor" stroke-width="1.75" fill="none"/>
+            <circle cx="17.5" cy="11.2" r="0.9" fill="currentColor"/>
+        )";
+    case IconId::Bookmark:
+        return R"(
+            <path d="M6.5 3.5h11a1.5 1.5 0 0 1 1.5 1.5v15.5l-7-4.5-7 4.5V5a1.5 1.5 0 0 1 1.5-1.5Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::Pointer:
+        return R"(
+            <path d="m6 3.5 12 9-5.3 1.2L10 19l-4-15.5Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::Highlighter:
+        return R"(
+            <path d="m9 11 6-6 4 4-6 6H9v-4Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <path d="M5 19h14M6 15l3 3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+        )";
+    case IconId::Underline:
+        return R"(
+            <path d="M7 5v6a5 5 0 0 0 10 0V5M5 19h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>
+        )";
+    case IconId::Strikethrough:
+        return R"(
+            <path d="M4 12h16M8.5 7.5C8.5 5.6 10 4.5 12 4.5c2 0 3.5 1.1 3.5 3M8.5 16.5c0 1.9 1.5 3 3.5 3 2 0 3.5-1.1 3.5-3" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" fill="none"/>
+        )";
+    case IconId::StickyNote:
+        return R"(
+            <path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9L15 20.5H5A1.5 1.5 0 0 1 3.5 19V6A1.5 1.5 0 0 1 5 4.5Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <path d="M14.5 20.5V15h5.5M8 10h8M8 13.8h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+        )";
+    case IconId::TypeText:
+        return R"(
+            <path d="M5 6.5V5h14v1.5M12 5v14M9 19h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::Pen:
+        return R"(
+            <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::Square:
+        return R"(
+            <rect x="4.5" y="5" width="15" height="14" rx="1.8" stroke="currentColor" stroke-width="1.8" fill="none"/>
+        )";
+    case IconId::Circle:
+        return R"(
+            <ellipse cx="12" cy="12" rx="7.5" ry="6.5" stroke="currentColor" stroke-width="1.8" fill="none"/>
+        )";
+    case IconId::LineShape:
+        return R"(
+            <path d="M5 19 19 5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+        )";
+    case IconId::Save:
+        return R"(
+            <path d="M5 4.5h11.5L19.5 7.5V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V6A1.5 1.5 0 0 1 5 4.5Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <path d="M8 4.5v5h7v-5M7.5 20.5v-6h9v6" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" fill="none"/>
+        )";
+    case IconId::Eraser:
+        return R"(
+            <path d="m20 20-9.5-9.5a2.1 2.1 0 0 0-3 0L4 14a2.1 2.1 0 0 0 0 3l3 3h13Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+            <path d="m8.5 11.5 5-5a2.1 2.1 0 0 1 3 0L20 10a2.1 2.1 0 0 1 0 3l-5.5 5.5" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" fill="none"/>
+        )";
     }
     return "";
 }

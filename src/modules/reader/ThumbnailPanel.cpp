@@ -10,7 +10,8 @@ namespace pdfstudio {
 ThumbnailPanel::ThumbnailPanel(DocumentManager* docManager, QWidget* parent)
     : QListWidget(parent), m_docManager(docManager) {
     setObjectName("ThumbnailList");
-    setFixedWidth(210);
+    setMinimumWidth(190);
+    setMaximumWidth(480);
     setViewMode(QListView::IconMode);
     setFlow(QListView::TopToBottom);
     setWrapping(false);

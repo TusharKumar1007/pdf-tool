@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(PdfStudio
-    VERSION 2.1.0
+    VERSION 2.2.0
     DESCRIPTION "Modern, high-performance offline-first PDF desktop application"
     LANGUAGES CXX
 )
@@ -69,6 +69,8 @@ add_library(pdfstudio_core STATIC
     src/engines/pdf/PdfMetadataAndStampEngine.cpp
     src/engines/pdf/PdfSecurityEngine.hpp
     src/engines/pdf/PdfSecurityEngine.cpp
+    src/engines/pdf/PdfAnnotationEngine.hpp
+    src/engines/pdf/PdfAnnotationEngine.cpp
     src/engines/image/ImageToPdfWriter.hpp
     src/engines/image/ImageToPdfWriter.cpp
     src/engines/image/PdfImageExporter.hpp
@@ -120,6 +122,8 @@ add_executable(PdfStudio WIN32
     src/ui/PasswordDialog.cpp
     src/ui/SidebarWidget.hpp
     src/ui/SidebarWidget.cpp
+    src/ui/OutputPopup.hpp
+    src/ui/OutputPopup.cpp
     src/ui/ToastBanner.hpp
     src/ui/ToastBanner.cpp
     src/modules/home/HomeWidget.hpp
@@ -128,6 +132,14 @@ add_executable(PdfStudio WIN32
     src/modules/settings/SettingsWidget.cpp
     src/modules/reader/PdfViewport.hpp
     src/modules/reader/PdfViewport.cpp
+    src/modules/reader/AnnotationToolbar.hpp
+    src/modules/reader/AnnotationToolbar.cpp
+    src/modules/reader/AnnotationsPanel.hpp
+    src/modules/reader/AnnotationsPanel.cpp
+    src/modules/reader/OutlinePanel.hpp
+    src/modules/reader/OutlinePanel.cpp
+    src/modules/reader/PrintDialog.hpp
+    src/modules/reader/PrintDialog.cpp
     src/modules/reader/ThumbnailPanel.hpp
     src/modules/reader/ThumbnailPanel.cpp
     src/modules/reader/SearchBar.hpp
@@ -208,6 +220,7 @@ if(PDFSTUDIO_BUILD_TESTS AND EXISTS "${PDFAPP_DEPS_DIR}/googletest/CMakeLists.tx
         tests/unit/test_cache_and_queue.cpp
         tests/unit/test_stage1_tools.cpp
         tests/unit/test_stage2_tools.cpp
+        tests/unit/test_stage3.cpp
     )
     target_link_libraries(PdfStudioTests PRIVATE
         pdfstudio_core

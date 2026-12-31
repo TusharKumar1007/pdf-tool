@@ -44,7 +44,7 @@ if (Test-Path $vsRedistRoot) {
     }
 }
 
-foreach ($sub in @("platforms", "styles", "imageformats", "iconengines", "bearer", "generic")) {
+foreach ($sub in @("platforms", "styles", "imageformats", "iconengines", "bearer", "generic", "printsupport")) {
     $src = Join-Path $BuildDir $sub
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $StageDir $sub) -Recurse -Force

@@ -81,6 +81,15 @@ void SettingsService::setMaxCacheMB(int mb) {
     m_settings.setValue("performance/maxCacheMB", std::clamp(mb, 64, 1024));
 }
 
+bool SettingsService::showOutputPopup() const {
+    return m_settings.value("notifications/showOutputPopup", true).toBool();
+}
+
+void SettingsService::setShowOutputPopup(bool enabled) {
+    m_settings.setValue("notifications/showOutputPopup", enabled);
+    emit outputPopupSettingChanged(enabled);
+}
+
 QStringList SettingsService::recentDocuments() const {
     return m_settings.value("history/recentDocuments").toStringList();
 }

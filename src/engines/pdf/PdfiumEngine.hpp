@@ -29,6 +29,10 @@ public:
     Result<QVector<SearchMatch>> searchText(uint64_t docId,
                                             const QString& query,
                                             const SearchOptions& options) override;
+    Result<QVector<TocItem>> getTableOfContents(uint64_t docId) override;
+
+    int charIndexAtPos(uint64_t docId, int pageIndex, QPointF pdfPos, double tolerance = 8.0);
+    TextSelectionInfo getTextSelection(uint64_t docId, int pageIndex, int charA, int charB);
 
     static void applyReadingMode(QImage& image, ReadingMode mode);
 

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "engines/pdf/IPdfRenderEngine.hpp"
+#include "engines/pdf/PdfAnnotationEngine.hpp"
+#include "modules/reader/AnnotationToolbar.hpp"
 #include "services/DocumentManager.hpp"
 #include "settings/SettingsService.hpp"
 
@@ -47,12 +49,21 @@ public:
     void setReadingMode(ReadingMode mode);
 
     void setSearchMatches(const QVector<SearchMatch>& matches, int activeIndex);
+    void setAnnotationTool(AnnotationTool tool);
+    void setAnnotationColor(const QColor& color);
+    void setAnnotationStrokeWidth(double widthPts);
+    void setPendingAnnotations(const QVector<PdfAnnotation>& pending);
+    void setTheme(AppTheme theme);
+    bool copySelectedText();
     void onPageRendered(uint64_t docId, int pageIndex, int scaleKey, ReadingMode mode, bool isThumbnail);
 
 signals:
     void currentPageChanged(int pageIndex);
     void zoomChanged(double zoom);
     void fitModeChanged(pdfstudio::FitMode mode);
+    void annotationCreated(pdfstudio::PdfAnnotation annotation);
+    void annotationUpdated(pdfstudio::PdfAnnotation annotation);
+    void deleteAnnotationRequested(const QString& annotationId);
 
 protected:
     void paintEvent(QPaintEvent* event) override;
@@ -62,6 +73,7 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
     struct PageRectItem {
@@ -97,6 +109,39 @@ private:
     QTimer m_resizeRenderTimer;
     bool m_panning = false;
     QPoint m_lastPanPos;
+
+    // Lightweight interactive annotation state (zero cost when m_annotTool == None)
+    AnnotationTool m_annotTool = AnnotationTool::None;
+    QColor m_annotColor = QColor("#FFE066");
+    double m_annotStrokeWidth = 2.0;
+    QVector<PdfAnnotation> m_pendingAnnotations;
+    bool m_drawingAnnot = false;
+    int m_drawPageIndex = -1;
+    QPointF m_drawStartPdf;
+    QPointF m_drawCurPdf;
+    QVector<QPointF> m_drawInkPts;
+
+    // On-demand PDFium text selection state (zero permanent text cache)
+    bool m_selectingText = false;
+    int m_selPageIndex = -1;
+    int m_selAnchorChar = -1;
+    TextSelectionInfo m_activeSelection;
+
+    void showSelectionMenu(const QPoint& globalPos);
+    void eraseAtPdfPoint(int pageIndex, const QPointF& pdfPt);
+
+    // Drag-to-move state for StickyNote and FreeText annotations
+    bool m_draggingAnnot = false;
+    int m_dragAnnotIndex = -1;
+    QPointF m_dragStartPdfOffset;
+    QRectF m_dragOrigRect;
+
+    // Remembered floating-popup markup colors & theme
+    AppTheme m_theme = AppTheme::Light;
+    QColor m_hlColor = QColor("#FFE066");
+    QColor m_ulColor = QColor("#22C55E");
+    QColor m_stColor = QColor("#EF4444");
+    bool m_erasing = false;
 
     static constexpr double kPageGap = 18.0;
     static constexpr double kMargin = 24.0;
