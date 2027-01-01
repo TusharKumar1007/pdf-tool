@@ -35,6 +35,8 @@ public:
     void setSaveBackFn(std::function<QString(const QString&)> fn);
     void openSourcePdf();
     void loadPdfPath(const QString& path);
+    void promptAddPdfPages();
+    void appendPdfPages(const QString& path);
     void saveInPlace();
     void undo();
     void redo();
@@ -50,11 +52,15 @@ protected:
 
 private:
     struct PageState {
+        QString sourcePath;
         int origIndex = 0;
         int rotation = 0;
     };
     using OrganizerSnapshot = QVector<PageState>;
 
+    static QString thumbCacheKey(const QString& path, int origIndex);
+    void startThumbnailRender(const QString& path, int pageCount);
+    void cancelThumbnailWorkers(bool waitForExit);
     OrganizerSnapshot captureState() const;
     void pushUndoSnapshot();
     void restoreState(const OrganizerSnapshot& state);
@@ -83,12 +89,13 @@ private:
 
     QString m_sourcePath;
     int m_origPageCount = 0;
-    QHash<int, QImage> m_thumbCache; // origPageIndex -> base thumbnail QImage (instant rotate!)
+    QHash<QString, QImage> m_thumbCache; // "path#origPageIndex" -> base thumbnail QImage (instant rotate!)
     std::atomic<uint64_t> m_thumbGen{0};
-    QFuture<void> m_thumbFuture;
+    QVector<QFuture<void>> m_thumbFutures;
     UndoStack<OrganizerSnapshot> m_undoStack;
 
     ToolHeaderBar* m_header = nullptr;
+    QPushButton* m_addPdfBtn = nullptr;
     QPushButton* m_undoBtn = nullptr;
     QPushButton* m_redoBtn = nullptr;
     QPushButton* m_moveLeftBtn = nullptr;

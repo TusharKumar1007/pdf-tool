@@ -1029,6 +1029,17 @@ void PdfViewport::mousePressEvent(QMouseEvent* event) {
         return;
     }
 
+    // Ctrl + Left-Click drags/pans anywhere on the page (even over selectable text)
+    const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
+                            verticalScrollBar()->maximum() > 0;
+    if (event->button() == Qt::LeftButton && (event->modifiers() & Qt::ControlModifier) && scrollable) {
+        m_panning = true;
+        m_lastPanPos = event->globalPosition().toPoint();
+        viewport()->setCursor(Qt::ClosedHandCursor);
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::LeftButton && m_annotTool == AnnotationTool::Eraser) {
         const int sx = horizontalScrollBar()->value();
         const int sy = verticalScrollBar()->value();
@@ -1287,13 +1298,8 @@ void PdfViewport::mousePressEvent(QMouseEvent* event) {
         }
     }
 
-    const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
-                            verticalScrollBar()->maximum() > 0;
-    if (event->button() == Qt::LeftButton && scrollable) {
-        m_panning = true;
-        m_lastPanPos = event->globalPosition().toPoint();
-        viewport()->setCursor(Qt::ClosedHandCursor);
-        event->accept();
+    if (event->button() == Qt::LeftButton && m_annotTool == AnnotationTool::None && scrollable) {
+        QAbstractScrollArea::mousePressEvent(event);
         return;
     }
     QAbstractScrollArea::mousePressEvent(event);
@@ -1432,14 +1438,17 @@ void PdfViewport::mouseMoveEvent(QMouseEvent* event) {
             }
             break;
         }
-        if (overMovable) {
+        const bool ctrlHeld = (event->modifiers() & Qt::ControlModifier) != 0;
+        const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
+                                verticalScrollBar()->maximum() > 0;
+        if (ctrlHeld && scrollable) {
+            viewport()->setCursor(Qt::OpenHandCursor);
+        } else if (overMovable) {
             viewport()->setCursor(Qt::SizeAllCursor);
         } else if (overText) {
             viewport()->setCursor(Qt::IBeamCursor);
         } else {
-            const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
-                                    verticalScrollBar()->maximum() > 0;
-            viewport()->setCursor(scrollable ? Qt::OpenHandCursor : Qt::ArrowCursor);
+            viewport()->setCursor(Qt::ArrowCursor);
         }
     }
 
@@ -1582,9 +1591,10 @@ void PdfViewport::mouseReleaseEvent(QMouseEvent* event) {
 
     if (event->button() == Qt::LeftButton && m_panning) {
         m_panning = false;
+        const bool ctrlHeld = (event->modifiers() & Qt::ControlModifier) != 0;
         const bool scrollable = horizontalScrollBar()->maximum() > 0 ||
                                 verticalScrollBar()->maximum() > 0;
-        viewport()->setCursor(scrollable ? Qt::OpenHandCursor : Qt::ArrowCursor);
+        viewport()->setCursor((ctrlHeld && scrollable) ? Qt::OpenHandCursor : Qt::ArrowCursor);
         event->accept();
         return;
     }

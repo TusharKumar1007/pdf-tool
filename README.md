@@ -52,7 +52,7 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Image to PDF:** JPG, JPEG, PNG, BMP, TIFF, WEBP — live cached preview, instant zero-lag rotation, drag-and-drop reordering, A4/A3/Letter/Legal/Original, Auto/Portrait/Landscape, Fit/Fill/Stretch, custom margins (mm), JPEG quality slider, background color, one-image-per-page or 2×2 grid, progress & cancellation, fast lossless JPEG `/DCTDecode` pass-through
 - **Merge PDFs:** Lossless QPDF merge, async page counts & file sizes, first-page preview, drag-and-drop and Up/Down reordering
 - **Split PDF:** Extract pages (`Save As…` prompt), split by custom range groups (`1-3, 5, 8-10`), or split every N pages with configurable filename prefix & overwrite confirmation
-- **Page Organizer:** Custom reflowing thumbnail grid with uniform-canvas thumbnails (zero ghost boxes on mixed orientations), smooth drag-and-drop auto-scroll, multi-select (`Ctrl+Click` / `Shift+Click`), Move Left/Right, **Move to…** position jump, high-res preview lightbox (`Double-click` / `Enter`, `Ctrl+Wheel` zoom, click-drag pan, click-outside-to-close, rotation), instant rotate, delete, extract selected, Reset, **Save As…**, and **Save In-Place** (`Ctrl+S` with confirmation and automatic reopen in Reader)
+- **Page Organizer:** Custom reflowing thumbnail grid with uniform-canvas thumbnails (zero ghost boxes on mixed orientations), **`+ Add PDF`** multi-PDF import (combine, reorder, rotate, delete, and extract pages across multiple PDFs in one grid), smooth drag-and-drop auto-scroll, multi-select (`Ctrl+Click` / `Shift+Click`), Move Left/Right, **Move to…** position jump, high-res preview lightbox (`Double-click` / `Enter`, `Ctrl+Wheel` zoom, click-drag pan, click-outside-to-close, rotation), instant rotate, delete, extract selected, Reset, **Save As…**, and **Save In-Place** (`Ctrl+S` with confirmation and automatic reopen in Reader)
 - **PDF to Images:** Export PDF pages to **PNG / JPG** at `96 / 150 / 300 DPI` with page ranges, JPG quality slider, progress & cancel, **Open Output Folder**, plus lossless **Extract Embedded Images** (raw JPEG pass-through + RGB/Gray/CMYK→PNG)
 - **Compress PDF:** Three profiles (`High Quality` lossless, `Balanced`, `Smallest Size`) with strict-smaller image optimization and exact **Before → After** size savings summary
 - **Rotate & Crop:** Lossless page rotation (`90° / 180° / 270°`) and margin cropping (`mm`) with a **live crop overlay preview** and page range selection
@@ -80,6 +80,7 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 | `Mouse Back` / `Forward` | Navigate across recent views, PDF tabs, and PDF Tools |
 | `Left` / `Right` | Previous / Next page (in Reader) |
 | `Enter` | Jump to selected thumbnail page |
+| `Ctrl+Left-Click & Drag` | Pan/drag zoomed page from anywhere in Reader (even over text) |
 | `Ctrl++` / `Ctrl+−` / `Ctrl+Wheel` | Zoom In / Out |
 | `F11` | Full-screen reading mode |
 
