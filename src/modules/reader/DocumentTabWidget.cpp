@@ -1,5 +1,8 @@
+#include "core/PageRangeParser.hpp"
 #include "modules/reader/DocumentTabWidget.hpp"
+#include "modules/reader/LinksDialog.hpp"
 #include "modules/reader/PrintDialog.hpp"
+#include "modules/reader/SignatureDialog.hpp"
 #include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
@@ -235,31 +238,32 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     auto* tabStrip = new QWidget(m_leftPanelHost);
     tabStrip->setObjectName("LeftPanelSwitchBar");
     auto* tsLayout = new QHBoxLayout(tabStrip);
-    tsLayout->setContentsMargins(8, 8, 8, 8);
+    tsLayout->setContentsMargins(6, 6, 6, 6);
     tsLayout->setSpacing(4);
 
-    m_leftThumbsBtn = new QPushButton("Pages", tabStrip);
-    m_leftThumbsBtn->setObjectName("LeftPanelTab");
-    m_leftThumbsBtn->setCheckable(true);
-    m_leftThumbsBtn->setChecked(true);
-    m_leftThumbsBtn->setCursor(Qt::PointingHandCursor);
-    m_leftThumbsBtn->setFixedHeight(30);
+    auto makeSideTab = [tabStrip](const QString& label, bool checked) {
+        auto* btn = new QToolButton(tabStrip);
+        btn->setObjectName("LeftPanelTab");
+        btn->setText(label);
+        btn->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        btn->setIconSize(QSize(15, 15));
+        btn->setCheckable(true);
+        btn->setChecked(checked);
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setFixedHeight(44);
+        btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        return btn;
+    };
 
-    m_leftOutlineBtn = new QPushButton("Outline", tabStrip);
-    m_leftOutlineBtn->setObjectName("LeftPanelTab");
-    m_leftOutlineBtn->setCheckable(true);
-    m_leftOutlineBtn->setCursor(Qt::PointingHandCursor);
-    m_leftOutlineBtn->setFixedHeight(30);
-
-    m_leftNotesBtn = new QPushButton("Notes", tabStrip);
-    m_leftNotesBtn->setObjectName("LeftPanelTab");
-    m_leftNotesBtn->setCheckable(true);
-    m_leftNotesBtn->setCursor(Qt::PointingHandCursor);
-    m_leftNotesBtn->setFixedHeight(30);
+    m_leftThumbsBtn = makeSideTab("Pages", true);
+    m_leftOutlineBtn = makeSideTab("Outline", false);
+    m_leftNotesBtn = makeSideTab("Notes", false);
+    m_leftFormsBtn = makeSideTab("Forms", false);
 
     tsLayout->addWidget(m_leftThumbsBtn, 1);
     tsLayout->addWidget(m_leftOutlineBtn, 1);
     tsLayout->addWidget(m_leftNotesBtn, 1);
+    tsLayout->addWidget(m_leftFormsBtn, 1);
     lpLayout->addWidget(tabStrip);
 
     m_leftPanelStack = new QStackedWidget(m_leftPanelHost);
@@ -267,9 +271,11 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     m_thumbs->setMinimumWidth(200);
     m_outline = new OutlinePanel(m_leftPanelStack);
     m_notesPanel = new AnnotationsPanel(m_leftPanelStack);
+    m_formsPanel = new FormsPanel(m_leftPanelStack);
     m_leftPanelStack->addWidget(m_thumbs);
     m_leftPanelStack->addWidget(m_outline);
     m_leftPanelStack->addWidget(m_notesPanel);
+    m_leftPanelStack->addWidget(m_formsPanel);
     lpLayout->addWidget(m_leftPanelStack, 1);
 
     m_viewport = new PdfViewport(docManager, splitter);
@@ -301,29 +307,54 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     }
     refreshAnnotationsUi();
 
+    // Load any existing AcroForm fillable fields from disk
+    if (auto formRes = PdfFormEngine::readFormFields(info.filePath); formRes.isOk()) {
+        m_formsPanel->setFields(formRes.value());
+    }
+
+    // Load any existing /Link annotations so web URLs and page jumps are clickable in the reader
+    if (auto linkRes = PdfFormEngine::readLinks(info.filePath); linkRes.isOk()) {
+        m_viewport->setLinks(linkRes.value());
+    }
+
     applyTheme(settings->theme());
 
     // Connections
     connect(m_sidebarToggleBtn, &QPushButton::clicked, this, &DocumentTabWidget::sidebarToggleRequested);
     connect(m_thumbToggleBtn, &QPushButton::toggled, m_leftPanelHost, &QWidget::setVisible);
-    connect(m_leftThumbsBtn, &QPushButton::clicked, this, [this] {
+    connect(m_leftThumbsBtn, &QToolButton::clicked, this, [this] {
         m_leftThumbsBtn->setChecked(true);
         m_leftOutlineBtn->setChecked(false);
         m_leftNotesBtn->setChecked(false);
+        m_leftFormsBtn->setChecked(false);
         m_leftPanelStack->setCurrentIndex(0);
     });
-    connect(m_leftOutlineBtn, &QPushButton::clicked, this, [this] {
+    connect(m_leftOutlineBtn, &QToolButton::clicked, this, [this] {
         m_leftThumbsBtn->setChecked(false);
         m_leftOutlineBtn->setChecked(true);
         m_leftNotesBtn->setChecked(false);
+        m_leftFormsBtn->setChecked(false);
         m_leftPanelStack->setCurrentIndex(1);
     });
-    connect(m_leftNotesBtn, &QPushButton::clicked, this, [this] {
+    connect(m_leftNotesBtn, &QToolButton::clicked, this, [this] {
         m_leftThumbsBtn->setChecked(false);
         m_leftOutlineBtn->setChecked(false);
         m_leftNotesBtn->setChecked(true);
+        m_leftFormsBtn->setChecked(false);
         m_leftPanelStack->setCurrentIndex(2);
     });
+    connect(m_leftFormsBtn, &QToolButton::clicked, this, [this] {
+        m_leftThumbsBtn->setChecked(false);
+        m_leftOutlineBtn->setChecked(false);
+        m_leftNotesBtn->setChecked(false);
+        m_leftFormsBtn->setChecked(true);
+        m_leftPanelStack->setCurrentIndex(3);
+    });
+    connect(m_formsPanel, &FormsPanel::fieldJumpRequested, m_viewport, &PdfViewport::goToPage);
+    connect(m_formsPanel, &FormsPanel::saveFilledRequested, this, &DocumentTabWidget::saveFilledForm);
+    connect(m_formsPanel, &FormsPanel::signPdfRequested, this, &DocumentTabWidget::signCurrentPage);
+    connect(m_formsPanel, &FormsPanel::insertImageRequested, this, &DocumentTabWidget::insertImageOnCurrentPage);
+    connect(m_formsPanel, &FormsPanel::editLinksRequested, this, &DocumentTabWidget::editDocumentLinks);
     connect(m_outline, &OutlinePanel::pageSelected, m_viewport, &PdfViewport::goToPage);
     connect(m_notesPanel, &AnnotationsPanel::annotationSelected, m_viewport, &PdfViewport::goToPage);
     connect(m_notesPanel, &AnnotationsPanel::deleteAnnotationRequested, this, [this](const QString& id) {
@@ -476,6 +507,7 @@ void DocumentTabWidget::applyTheme(AppTheme theme) {
     m_leftThumbsBtn->setIcon(Icons::getDual(IconId::LayoutGrid, p.textSecondary, p.accent, 14));
     m_leftOutlineBtn->setIcon(Icons::getDual(IconId::Bookmark, p.textSecondary, p.accent, 14));
     m_leftNotesBtn->setIcon(Icons::getDual(IconId::StickyNote, p.textSecondary, p.accent, 14));
+    m_leftFormsBtn->setIcon(Icons::getDual(IconId::FilePlus, p.textSecondary, p.accent, 14));
 
     QString accentSoft = "#E8F0FE";
     if (theme == AppTheme::Dark) {
@@ -486,17 +518,17 @@ void DocumentTabWidget::applyTheme(AppTheme theme) {
     m_leftPanelHost->setStyleSheet(QString(
         "QWidget#LeftPanelHost { background: %1; }"
         "QWidget#LeftPanelSwitchBar { background: %1; border-bottom: 1px solid %2; }"
-        "QPushButton#LeftPanelTab {"
+        "QToolButton#LeftPanelTab {"
         "  background: transparent;"
         "  color: %3;"
         "  border: none;"
-        "  border-radius: 7px;"
-        "  font-size: 12px;"
+        "  border-radius: 8px;"
+        "  font-size: 10.5px;"
         "  font-weight: 500;"
-        "  padding: 0 8px;"
+        "  padding: 5px 2px 4px 2px;"
         "}"
-        "QPushButton#LeftPanelTab:hover { background: %4; color: %5; }"
-        "QPushButton#LeftPanelTab:checked { background: %4; color: %5; font-weight: 600; }"
+        "QToolButton#LeftPanelTab:hover { background: %4; color: %5; }"
+        "QToolButton#LeftPanelTab:checked { background: %4; color: %5; font-weight: 600; }"
     ).arg(p.surfaceBg.name(),
           p.border.name(),
           p.textSecondary.name(),
@@ -512,6 +544,7 @@ void DocumentTabWidget::applyTheme(AppTheme theme) {
 
     m_outline->applyTheme(theme);
     m_notesPanel->applyTheme(theme);
+    m_formsPanel->applyTheme(theme);
     m_toolsPanel->applyTheme(theme);
     m_annotToolbar->applyTheme(theme);
     m_viewport->setTheme(theme);
@@ -914,6 +947,179 @@ void DocumentTabWidget::handleSearchCompleted(uint64_t docId, const QString& /*q
     m_activeMatch = matches.isEmpty() ? -1 : 0;
     m_searchBar->setResultSummary(m_activeMatch, static_cast<int>(matches.size()));
     m_viewport->setSearchMatches(m_matches, m_activeMatch);
+}
+
+void DocumentTabWidget::saveFilledForm(bool flatten) {
+    const auto fields = m_formsPanel ? m_formsPanel->fields() : QVector<FormFieldInfo>{};
+    if (fields.isEmpty()) {
+        emit notifyRequested("No fillable form fields to save.", 2);
+        return;
+    }
+
+    const QFileInfo fi(m_info.filePath);
+    const QString suffix = flatten ? "_filled_flat.pdf" : "_filled.pdf";
+    const QString suggested = fi.absolutePath() + "/" + fi.completeBaseName() + suffix;
+    QString outPath = QFileDialog::getSaveFileName(
+        this,
+        flatten ? "Save Flattened Form Copy As" : "Save Filled Form As",
+        suggested,
+        "PDF Files (*.pdf)");
+    if (outPath.isEmpty()) return;
+    if (!outPath.endsWith(".pdf", Qt::CaseInsensitive)) outPath += ".pdf";
+
+    const auto res = PdfFormEngine::writeFormFields(m_info.filePath, outPath, fields, flatten, false);
+    if (res.isErr()) {
+        emit notifyRequested(QString("Could not save form: %1").arg(res.error().message), 3);
+        return;
+    }
+    emit notifyRequested(
+        QString("Saved %1 PDF to %2").arg(flatten ? "flattened" : "filled", QFileInfo(outPath).fileName()), 1);
+    emit fileExported(outPath, flatten ? "Flattened Form Saved" : "Filled Form Saved");
+}
+
+void DocumentTabWidget::signCurrentPage() {
+    SignatureDialog dlg(m_theme, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+    const QImage sigImg = dlg.signatureImage();
+    if (sigImg.isNull()) return;
+
+    const int scope = dlg.applyScope();
+    QVector<int> targetPages;
+    if (scope == 1) {
+        for (int i = 0; i < m_info.pageCount; ++i) targetPages.append(i);
+    } else if (scope == 2) {
+        auto parsed = PageRangeParser::parsePageList(dlg.customPageRange(), m_info.pageCount);
+        if (parsed.isErr()) {
+            emit notifyRequested(parsed.error().message, 2);
+            return;
+        }
+        targetPages = std::move(parsed).value();
+    } else {
+        targetPages.append(std::max(0, m_pageSpin->value() - 1));
+    }
+
+    if (targetPages.isEmpty()) return;
+
+    // Render one lightweight preview image of the first target page for interactive drag & resize
+    const int previewPageIdx = targetPages.first();
+    auto previewRes = m_docManager->renderEngine()->renderPage(m_info.docId, previewPageIdx, 1.0, ReadingMode::Light);
+    if (previewRes.isErr() || previewRes.value().isNull()) {
+        emit notifyRequested("Could not render page preview for signature placement.", 3);
+        return;
+    }
+
+    SignaturePlacementDialog placeDlg(
+        previewRes.value(), sigImg, previewPageIdx + 1, targetPages.size(), m_theme, this);
+    if (placeDlg.exec() != QDialog::Accepted) return;
+    const QRectF norm = placeDlg.normalizedRect();
+    const QImage finalSigImg = placeDlg.placedImage();
+
+    QVector<SignaturePlacement> placements;
+    placements.reserve(targetPages.size());
+    for (int pageIdx : targetPages) {
+        const QSizeF pagePt = (pageIdx < m_info.pageSizesPts.size())
+            ? m_info.pageSizesPts[pageIdx]
+            : QSizeF(612.0, 792.0);
+        // Convert normalized top-left coords to PDF bottom-left user-space coords
+        const double wPt = norm.width() * pagePt.width();
+        const double hPt = norm.height() * pagePt.height();
+        const double xPt = norm.left() * pagePt.width();
+        const double yPt = (1.0 - norm.top() - norm.height()) * pagePt.height();
+        placements.append(SignaturePlacement{pageIdx, QRectF(xPt, yPt, wPt, hPt), finalSigImg});
+    }
+
+    const QFileInfo fi(m_info.filePath);
+    const QString suggested = fi.absolutePath() + "/" + fi.completeBaseName() + "_signed.pdf";
+    QString outPath = QFileDialog::getSaveFileName(
+        this, "Save Signed PDF As", suggested, "PDF Files (*.pdf)");
+    if (outPath.isEmpty()) return;
+    if (!outPath.endsWith(".pdf", Qt::CaseInsensitive)) outPath += ".pdf";
+
+    const auto res = PdfFormEngine::embedSignatures(m_info.filePath, outPath, placements, false);
+    if (res.isErr()) {
+        emit notifyRequested(QString("Could not sign PDF: %1").arg(res.error().message), 3);
+        return;
+    }
+    emit notifyRequested(
+        QString("Signed %1 page(s) → %2").arg(placements.size()).arg(QFileInfo(outPath).fileName()), 1);
+    emit fileExported(outPath, "PDF Signed");
+}
+
+void DocumentTabWidget::insertImageOnCurrentPage() {
+    const QString imgPath = QFileDialog::getOpenFileName(
+        this, "Insert Image onto Page", {}, "Images (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)");
+    if (imgPath.isEmpty()) return;
+    QImage img(imgPath);
+    if (img.isNull()) {
+        emit notifyRequested("Could not load the selected image.", 3);
+        return;
+    }
+    if (img.width() > 1600 || img.height() > 1600) {
+        img = img.scaled(1600, 1600, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+
+    const int pageIdx = std::max(0, m_pageSpin->value() - 1);
+    auto previewRes = m_docManager->renderEngine()->renderPage(m_info.docId, pageIdx, 1.0, ReadingMode::Light);
+    if (previewRes.isErr() || previewRes.value().isNull()) {
+        emit notifyRequested("Could not render page preview for image placement.", 3);
+        return;
+    }
+
+    SignaturePlacementDialog placeDlg(previewRes.value(), img, pageIdx + 1, 1, m_theme, this);
+    placeDlg.setWindowTitle("Place Image");
+    if (placeDlg.exec() != QDialog::Accepted) return;
+    const QRectF norm = placeDlg.normalizedRect();
+
+    const QSizeF pagePt = (pageIdx < m_info.pageSizesPts.size())
+        ? m_info.pageSizesPts[pageIdx]
+        : QSizeF(612.0, 792.0);
+    const double wPt = norm.width() * pagePt.width();
+    const double hPt = norm.height() * pagePt.height();
+    const double xPt = norm.left() * pagePt.width();
+    const double yPt = (1.0 - norm.top() - norm.height()) * pagePt.height();
+
+    const QFileInfo fi(m_info.filePath);
+    const QString suggested = fi.absolutePath() + "/" + fi.completeBaseName() + "_image.pdf";
+    QString outPath = QFileDialog::getSaveFileName(
+        this, "Save PDF With Image As", suggested, "PDF Files (*.pdf)");
+    if (outPath.isEmpty()) return;
+    if (!outPath.endsWith(".pdf", Qt::CaseInsensitive)) outPath += ".pdf";
+
+    SignaturePlacement sp{pageIdx, QRectF(xPt, yPt, wPt, hPt), placeDlg.placedImage()};
+    const auto res = PdfFormEngine::embedSignatures(m_info.filePath, outPath, {sp}, false);
+    if (res.isErr()) {
+        emit notifyRequested(QString("Could not insert image: %1").arg(res.error().message), 3);
+        return;
+    }
+    emit notifyRequested(QString("Inserted image → %1").arg(QFileInfo(outPath).fileName()), 1);
+    emit fileExported(outPath, "Image Inserted");
+}
+
+void DocumentTabWidget::editDocumentLinks() {
+    auto readRes = PdfFormEngine::readLinks(m_info.filePath);
+    if (readRes.isErr()) {
+        emit notifyRequested(QString("Could not read PDF links: %1").arg(readRes.error().message), 3);
+        return;
+    }
+
+    const int curPage = std::max(1, m_pageSpin->value());
+    LinksDialog dlg(readRes.value(), curPage, std::max(1, m_info.pageCount), m_theme, this);
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    const QFileInfo fi(m_info.filePath);
+    const QString suggested = fi.absolutePath() + "/" + fi.completeBaseName() + "_links.pdf";
+    QString outPath = QFileDialog::getSaveFileName(
+        this, "Save PDF With Updated Links As", suggested, "PDF Files (*.pdf)");
+    if (outPath.isEmpty()) return;
+    if (!outPath.endsWith(".pdf", Qt::CaseInsensitive)) outPath += ".pdf";
+
+    const auto writeRes = PdfFormEngine::writeLinks(m_info.filePath, outPath, dlg.links(), false);
+    if (writeRes.isErr()) {
+        emit notifyRequested(QString("Could not save links: %1").arg(writeRes.error().message), 3);
+        return;
+    }
+    emit notifyRequested(QString("Saved links → %1").arg(QFileInfo(outPath).fileName()), 1);
+    emit fileExported(outPath, "Links Updated");
 }
 
 } // namespace pdfstudio

@@ -45,17 +45,22 @@ Every stage must be built, tested, benchmarked, documented, and **explicitly app
 - [x] Batch conversion with overwrite confirmation, `OutputPopup` ("Show in Folder" + "Open"), custom format icons, and clear formatting-limitation notices
 - [x] Tools Hub instant search bar & Unicode/emoji filename support across Reader and Converter
 
-## Stage 5 — OCR & Scanned Documents
-- Offline OCR engine evaluation (Tesseract)
-- Searchable PDF generation & image-to-text extraction
-- Optional downloadable language packs (no bloated default bundle)
-- Batch OCR
+## Stage 5 — OCR & Scanned Documents *(Complete — v2.5.0)*
+- [x] Offline built-in Windows OCR engine (`Windows.Media.Ocr`, zero extra installer bloat, guarded cleanly for 32-bit Windows 8.1)
+- [x] Searchable PDF generation (lossless invisible `3 Tr` selectable/searchable text layer) & image/PDF-to-text extraction
+- [x] Installed Windows language pack selector (no bloated default bundle)
+- [x] Modern glass OCR tool with `[ Preview | Text ]` view toggle, mini-reader page preview, inline text search (`Enter`/`Shift+Enter`), side-by-side mode, and auto-reload on overwrite
 
-## Stage 6 — Advanced PDF Editing
-- Add text overlays, insert/move/resize images, edit links
-- Form filling & digital signatures / signature images
-- Honest distinction between overlay editing and native existing-text editing
+## Stage 6 — Advanced PDF Editing *(Complete)*
+- [x] Add text overlays, insert/move/resize/rotate images, edit links (clickable web URLs & page jumps, horizontal top-left layout, tight hitboxes)
+- [x] Form filling & digital signatures / signature images (adaptive background removal, strength slider, page range scopes, on-box rotate handle)
+- [x] Honest distinction between overlay editing and native existing-text editing
 
-## Stage 7 — Advanced Productivity (Future)
+## Stage 7 — Native Existing-Text Editing
+- Edit existing PDF text in-place (replace/delete words & lines cleanly)
+- Practical two-tier offline engine using PDFium + QPDF: matched-background redaction + styled replacement, plus content-stream text object editing (`BT ... ET` / `FPDFPageObj_Text*`)
+- Honest handling of subsetted custom fonts and multi-line paragraph reflow limitations
+
+## Stage 8 — Advanced Productivity (Future)
 - Document comparison, advanced compression, batch workflows, accessibility checks
 - Optional, privacy-first AI summarization/Q&A (strictly opt-in, never uploads without explicit consent)

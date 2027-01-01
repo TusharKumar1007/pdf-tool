@@ -294,6 +294,7 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
 
     // Theme & cache settings
     auto applyAllThemes = [this](AppTheme theme) {
+        setUpdatesEnabled(false);
         if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) {
             ThemeService::apply(*app, this, theme);
         }
@@ -305,6 +306,7 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
         m_toast->applyTheme(theme);
         m_outputPopup->applyTheme(theme);
         m_floatingSidebarBtn->setIcon(Icons::get(IconId::PanelLeft, p.textPrimary, 16));
+        setUpdatesEnabled(true);
     };
     applyAllThemes(m_settings->theme());
     connect(m_settings, &SettingsService::themeChanged, this, applyAllThemes);

@@ -36,6 +36,7 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
     m_stampPdf = new StampPdfWidget(docManager, settings, m_stack);
     m_protectPdf = new ProtectPdfWidget(docManager, settings, m_stack);
     m_convertDoc = new ConvertDocumentWidget(settings, m_stack);
+    m_ocrPdf = new OcrPdfWidget(docManager, settings, m_stack);
 
     for (QWidget* page : {hubPage,
                           static_cast<QWidget*>(m_imageToPdf),
@@ -48,7 +49,8 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
                           static_cast<QWidget*>(m_metadata),
                           static_cast<QWidget*>(m_stampPdf),
                           static_cast<QWidget*>(m_protectPdf),
-                          static_cast<QWidget*>(m_convertDoc)}) {
+                          static_cast<QWidget*>(m_convertDoc),
+                          static_cast<QWidget*>(m_ocrPdf)}) {
         page->setMinimumSize(0, 0);
         page->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
         m_stack->addWidget(page);
@@ -74,7 +76,10 @@ ToolsHubWidget::ToolsHubWidget(DocumentManager* docManager, SettingsService* set
     wireTool(m_stampPdf);
     wireTool(m_protectPdf);
     wireTool(m_convertDoc);
+    wireTool(m_ocrPdf);
     connect(m_convertDoc, &ConvertDocumentWidget::outputFileCreated,
+            this, &ToolsHubWidget::outputFileCreated);
+    connect(m_ocrPdf, &OcrPdfWidget::outputFileCreated,
             this, &ToolsHubWidget::outputFileCreated);
 
     applyTheme(settings->theme());
@@ -314,6 +319,12 @@ QWidget* ToolsHubWidget::buildHubPage() {
                  "Open Converter",
                  "convert word doc docx excel xls xlsx csv powerpoint ppt pptx html web txt text batch");
 
+    addToolEntry(PdfToolId::OcrPdf, ToolCategory::Enhance, IconId::Search, "#06B6D4",
+                 "OCR & Scanned Docs",
+                 "Make scanned PDFs searchable or extract text from PDFs and images offline.",
+                 "Open OCR Tool",
+                 "ocr scan scanned text recognize searchable extract image txt windows");
+
     addToolEntry(PdfToolId::ImageToPdf, ToolCategory::Create, IconId::Image, "#2563EB",
                  "Image to PDF",
                  "Turn JPG, PNG, BMP, TIFF, and WEBP images into clean PDFs with layout control.",
@@ -486,6 +497,7 @@ void ToolsHubWidget::resizeEvent(QResizeEvent* event) {
 }
 
 void ToolsHubWidget::openTool(PdfToolId tool) {
+    ensureToolThemed(tool);
     m_stack->setCurrentIndex(static_cast<int>(tool));
     if (tool == PdfToolId::Hub) {
         reflowHubGrid();
@@ -494,6 +506,7 @@ void ToolsHubWidget::openTool(PdfToolId tool) {
 }
 
 void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
+    ensureToolThemed(tool);
     if (pdfPath.isEmpty()) {
         m_stack->setCurrentIndex(static_cast<int>(tool));
         emit currentToolChanged(static_cast<int>(tool));
@@ -521,6 +534,7 @@ void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
     case PdfToolId::StampPdf:        m_stampPdf->loadSourcePdf(effectivePath); break;
     case PdfToolId::ProtectPdf:      m_protectPdf->loadSourcePdf(effectivePath); break;
     case PdfToolId::ConvertDocument: m_convertDoc->loadSourcePdf(effectivePath); break;
+    case PdfToolId::OcrPdf:          m_ocrPdf->setPdfPath(effectivePath); break;
     default: break;
     }
 }
@@ -534,6 +548,7 @@ void ToolsHubWidget::setPdfResolverFn(std::function<QString(const QString&)> fn)
     m_rotateCrop->setPdfResolverFn(fn);
     m_metadata->setPdfResolverFn(fn);
     m_stampPdf->setPdfResolverFn(fn);
+    m_ocrPdf->setPdfResolverFn(fn);
     m_convertDoc->setPdfResolverFn(std::move(fn));
 }
 
@@ -558,6 +573,7 @@ void ToolsHubWidget::setFileOpenChecker(std::function<bool(const QString&)> fn) 
 
 void ToolsHubWidget::setCloseOpenFileFn(std::function<bool(const QString&)> fn) {
     m_pageOrganizer->setCloseOpenFileFn(fn);
+    m_ocrPdf->setCloseOpenFileFn(fn);
     m_metadata->setCloseOpenFileFn(std::move(fn));
 }
 
@@ -600,11 +616,39 @@ bool ToolsHubWidget::handleOpenShortcut() {
     case PdfToolId::StampPdf:        m_stampPdf->chooseSourcePdf(); return true;
     case PdfToolId::ProtectPdf:      m_protectPdf->chooseSourcePdf(); return true;
     case PdfToolId::ConvertDocument: m_convertDoc->promptAddFiles(); return true;
+    case PdfToolId::OcrPdf:          m_ocrPdf->openPrompt(); return true;
     default: return false;
     }
 }
 
+void ToolsHubWidget::applyThemeToTool(PdfToolId tool, AppTheme theme) {
+    switch (tool) {
+    case PdfToolId::ImageToPdf:      m_imageToPdf->applyTheme(theme); break;
+    case PdfToolId::MergePdf:        m_mergePdf->applyTheme(theme); break;
+    case PdfToolId::SplitPdf:        m_splitPdf->applyTheme(theme); break;
+    case PdfToolId::PageOrganizer:   m_pageOrganizer->applyTheme(theme); break;
+    case PdfToolId::PdfToImages:     m_pdfToImages->applyTheme(theme); break;
+    case PdfToolId::CompressPdf:     m_compressPdf->applyTheme(theme); break;
+    case PdfToolId::RotateCrop:      m_rotateCrop->applyTheme(theme); break;
+    case PdfToolId::Metadata:        m_metadata->applyTheme(theme); break;
+    case PdfToolId::StampPdf:        m_stampPdf->applyTheme(theme); break;
+    case PdfToolId::ProtectPdf:      m_protectPdf->applyTheme(theme); break;
+    case PdfToolId::ConvertDocument: m_convertDoc->applyTheme(theme); break;
+    case PdfToolId::OcrPdf:          m_ocrPdf->applyTheme(theme); break;
+    default: break;
+    }
+}
+
+void ToolsHubWidget::ensureToolThemed(PdfToolId tool) {
+    const int idx = static_cast<int>(tool);
+    if (idx > 0 && idx < 13 && m_toolThemeDirty[idx]) {
+        m_toolThemeDirty[idx] = false;
+        applyThemeToTool(tool, m_activeTheme);
+    }
+}
+
 void ToolsHubWidget::applyTheme(AppTheme theme) {
+    m_activeTheme = theme;
     const ThemePalette p = ThemeService::paletteFor(theme);
 
     // Crisp white SVG icons inside colorful rounded-square badges
@@ -723,17 +767,14 @@ void ToolsHubWidget::applyTheme(AppTheme theme) {
               theme == AppTheme::Dark ? "rgba(15, 23, 42, 0.72)" : p.surfaceBg.name()));
     }
 
-    m_imageToPdf->applyTheme(theme);
-    m_mergePdf->applyTheme(theme);
-    m_splitPdf->applyTheme(theme);
-    m_pageOrganizer->applyTheme(theme);
-    m_pdfToImages->applyTheme(theme);
-    m_compressPdf->applyTheme(theme);
-    m_rotateCrop->applyTheme(theme);
-    m_metadata->applyTheme(theme);
-    m_stampPdf->applyTheme(theme);
-    m_protectPdf->applyTheme(theme);
-    m_convertDoc->applyTheme(theme);
+    // Lazy-theme hidden tool screens so switching themes in Settings is instant (<100 ms)!
+    const int activeIdx = m_stack ? m_stack->currentIndex() : 0;
+    for (int i = 1; i < 13; ++i) {
+        m_toolThemeDirty[i] = (i != activeIdx);
+    }
+    if (activeIdx > 0 && activeIdx < 13) {
+        applyThemeToTool(static_cast<PdfToolId>(activeIdx), theme);
+    }
 }
 
 } // namespace pdfstudio
