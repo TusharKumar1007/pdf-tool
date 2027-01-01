@@ -2,7 +2,7 @@
 
 A fast, modern, offline-first desktop PDF productivity application built with **C++20**, **Qt 6 Widgets**, **PDFium**, and **QPDF**.
 
-> **Version:** `v2.4.0` (Windows 10 1809+ / Windows 11 x64)  
+> **Version:** `v2.5.0` (Windows 10 1809+ / Windows 11 x64)  
 > **Privacy:** 100% offline processing — no uploads, no telemetry, no accounts.
 
 ![PDF Studio Home Dashboard](docs/screenshots/home-dashboard.png)
@@ -39,7 +39,8 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Lazy Thumbnail Sidebar:** Viewport-driven rendering; select and press `Enter` to jump
 - **Text Search (`Ctrl+F`):** Async word/phrase search, Match Case, Whole Word, match count, `Enter` (next) / `Shift+Enter` (previous), centers exact match rect even at high zoom, smooth merged-line highlight overlays
 - **Password-Protected PDFs:** Clean password prompt on open
-- **Bookmarks / Table of Contents (`Outline` tab):** Async PDFium outline tree with right-aligned page numbers, click-to-jump navigation, and resizable left panel (`Pages` | `Outline` | `Notes`)
+- **Forms, Signatures, Images & Links (`Forms` tab):** Fill & save AcroForm fields (editable or flattened), draw/type/import signatures with adaptive background removal and a floating rotate-arrow handle, insert/move/resize/rotate images, and edit clickable web URLs & internal page-jump links
+- **Bookmarks / Table of Contents (`Outline` tab):** Async PDFium outline tree with right-aligned page numbers, click-to-jump navigation, and resizable left panel (`Pages` | `Outline` | `Notes` | `Forms`)
 - **Native Printing (`Ctrl+P`):** Custom theme-aware Fluent Print dialog defaulting to **Microsoft Print to PDF**, supporting **All Pages**, **Current Page**, **Custom Range**, **Orientation** (`Portrait`/`Landscape`), **Copies**, borderless full-page PDF export, and atomic temp-file cancellation (no 0-byte or half-printed leftovers)
 - **Browser-Style Mouse Side Buttons:** Back/Forward thumb buttons navigate across views, PDF tabs, and tools
 - **Smart Text Selection & Copy:** Automatic `I-beam` cursor, double-click word selection, `Ctrl+C`, and translucent rounded floating popup with **Copy**, **Highlight**, **Underline**, **Strikethrough** (with clickable custom color dots), and **Remove Markup**
@@ -59,6 +60,7 @@ A fast, modern, offline-first desktop PDF productivity application built with **
 - **Metadata Editor:** View and edit `Title`, `Author`, `Subject`, `Keywords`, `Creator`, and `Producer` with **Clear Fields**, **Save As…**, and **Save In-Place** (`Ctrl+S`)
 - **Watermark & Page Numbers:** Customizable text watermarks (font size, angle, opacity, color) and formatted page numbers (`1`, `Page 1`, `Page 1 of N`, 6 positions, margin, start number) with **live HiDPI preview**
 - **Protect & Unlock:** **AES-256 (R6)** password encryption with print/copy/edit permissions, password-first verification before Save As, auto-detection of locked PDFs, **RAM-only session password cache**, and seamless editing of password-protected PDFs across all tools (saving back re-encrypted to the original file!)
+- **OCR & Scanned Docs:** 100% offline OCR powered by built-in **Windows OCR (`Windows.Media.Ocr`)** — zero extra installer size. Turn scanned PDFs into selectable/searchable PDFs (`3 Tr` invisible text layer), extract text from PDFs or images (`PNG`, `JPG`, `BMP`, `TIFF`, `WEBP`), switch between **Preview**, **Text** (full-width reading view with `PAGE N` dividers, inline `Find in text…`, `Enter` / `Shift+Enter` match navigation, and **Keep original line breaks**), and **Side by side** views, with automatic tab reload on overwrite
 - **Document Conversion (Stage 4):** Offline batch conversion between **PDF ↔ TXT**, **PDF ↔ DOCX** (with multi-line table merging & image-only page embedding), **PDF ↔ Excel (`.xlsx` / `.csv`)**, **PPTX → PDF**, and **HTML → PDF** with overwrite confirmation, `OutputPopup` (`Show in Folder` + `Open`), custom format icons, and clear formatting-limitation notices
 - **Tools Hub Instant Search:** Filter all PDF tools instantly as you type
 - **Lightweight Undo / Redo (`Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`):** Instant snapshot-based undo/redo across **PDF Reader Annotations**, **Page Organizer**, **Image to PDF**, and **Merge PDFs**

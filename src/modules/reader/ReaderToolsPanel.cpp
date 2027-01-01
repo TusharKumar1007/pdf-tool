@@ -63,6 +63,7 @@ ReaderToolsPanel::ReaderToolsPanel(QWidget* parent) : QWidget(parent) {
         {6,  IconId::FitPage,     "#0891B2", "Compress PDF"},
         {7,  IconId::RotateCw,    "#3B82F6", "Rotate && Crop"},
         {8,  IconId::Info,        "#8B5CF6", "Metadata Editor"},
+        {12, IconId::Search,      "#06B6D4", "OCR && Scanned Docs"},
     });
     addCategorySection(cl, "Security", {
         {9,  IconId::Palette,     "#16A34A", "Watermark && Numbers"},

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(PdfStudio
-    VERSION 2.4.0
+    VERSION 2.5.0
     DESCRIPTION "Modern, high-performance offline-first PDF desktop application"
     LANGUAGES CXX
 )
@@ -64,6 +64,8 @@ add_library(pdfstudio_core STATIC
     src/engines/pdf/PdfAnnotationEngine.cpp
     src/engines/pdf/PdfFormEngine.hpp
     src/engines/pdf/PdfFormEngine.cpp
+    src/engines/ocr/OcrEngine.hpp
+    src/engines/ocr/OcrEngine.cpp
     src/engines/convert/ZipArchive.hpp
     src/engines/convert/ZipArchive.cpp
     src/engines/convert/PdfTextAndLayoutExtractor.hpp
@@ -104,6 +106,11 @@ target_link_libraries(pdfstudio_core PUBLIC
 
 if(WIN32)
     target_link_libraries(pdfstudio_core PUBLIC dwmapi shell32)
+    option(PDFSTUDIO_ENABLE_WINRT_OCR "Enable built-in Windows 10/11 Media.Ocr engine" ON)
+    if(PDFSTUDIO_ENABLE_WINRT_OCR AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        target_compile_definitions(pdfstudio_core PUBLIC PDFSTUDIO_HAS_WINRT_OCR=1)
+        target_link_libraries(pdfstudio_core PUBLIC windowsapp)
+    endif()
 endif()
 
 # Main Desktop Executable
@@ -179,6 +186,8 @@ add_executable(PdfStudio WIN32
     src/modules/protect_pdf/ProtectPdfWidget.cpp
     src/modules/convert_pdf/ConvertDocumentWidget.hpp
     src/modules/convert_pdf/ConvertDocumentWidget.cpp
+    src/modules/ocr_pdf/OcrPdfWidget.hpp
+    src/modules/ocr_pdf/OcrPdfWidget.cpp
     src/modules/tools/ToolsHubWidget.hpp
     src/modules/tools/ToolsHubWidget.cpp
     assets/resources.qrc
@@ -234,6 +243,7 @@ if(PDFSTUDIO_BUILD_TESTS AND EXISTS "${PDFAPP_DEPS_DIR}/googletest/CMakeLists.tx
         tests/unit/test_stage3.cpp
         tests/unit/test_stage4_convert.cpp
         tests/unit/test_stage5_forms.cpp
+        tests/unit/test_stage5_ocr.cpp
     )
     target_link_libraries(PdfStudioTests PRIVATE
         pdfstudio_core

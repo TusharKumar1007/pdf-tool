@@ -45,11 +45,11 @@ Every stage must be built, tested, benchmarked, documented, and **explicitly app
 - [x] Batch conversion with overwrite confirmation, `OutputPopup` ("Show in Folder" + "Open"), custom format icons, and clear formatting-limitation notices
 - [x] Tools Hub instant search bar & Unicode/emoji filename support across Reader and Converter
 
-## Stage 5 — OCR & Scanned Documents
-- Offline OCR engine evaluation (Tesseract)
-- Searchable PDF generation & image-to-text extraction
-- Optional downloadable language packs (no bloated default bundle)
-- Batch OCR
+## Stage 5 — OCR & Scanned Documents *(Complete — v2.5.0)*
+- [x] Offline built-in Windows OCR engine (`Windows.Media.Ocr`, zero extra installer bloat, guarded cleanly for 32-bit Windows 8.1)
+- [x] Searchable PDF generation (lossless invisible `3 Tr` selectable/searchable text layer) & image/PDF-to-text extraction
+- [x] Installed Windows language pack selector (no bloated default bundle)
+- [x] Modern glass OCR tool with `[ Preview | Text ]` view toggle, mini-reader page preview, inline text search (`Enter`/`Shift+Enter`), side-by-side mode, and auto-reload on overwrite
 
 ## Stage 6 — Advanced PDF Editing *(Complete)*
 - [x] Add text overlays, insert/move/resize/rotate images, edit links (clickable web URLs & page jumps, horizontal top-left layout, tight hitboxes)
