@@ -23,6 +23,7 @@
 #include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSet>
 #include <QTimer>
 #include <QTransform>
 #include <QUrl>
@@ -36,6 +37,7 @@ namespace pdfstudio {
 namespace {
 constexpr int kRoleOrigIndex = Qt::UserRole;
 constexpr int kRoleRotation = Qt::UserRole + 1;
+constexpr int kRoleSourcePath = Qt::UserRole + 2;
 constexpr const char* kMimePages = "application/x-pdfstudio-organizer-pages";
 
 constexpr int kThumbW = 136;
@@ -696,12 +698,23 @@ PageOrganizerWidget::PageOrganizerWidget(DocumentManager* docManager, SettingsSe
     auto* leftCol = new QVBoxLayout();
     leftCol->setSpacing(10);
 
+    auto* topGridRow = new QHBoxLayout();
+    topGridRow->setSpacing(12);
+
+    m_addPdfBtn = new QPushButton("+  Add PDF", this);
+    m_addPdfBtn->setObjectName("ToolGhostBtn");
+    m_addPdfBtn->setToolTip("Insert pages from another PDF into this workspace");
+    m_addPdfBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_addPdfBtn, &QPushButton::clicked, this, &PageOrganizerWidget::promptAddPdfPages);
+    topGridRow->addWidget(m_addPdfBtn);
+
     m_statusLabel = new QLabel(
         "Click \"Change file\" (or drop a PDF here). Drag pages to reorder, Ctrl+Click for multi-select, double-click to preview.",
         this);
     m_statusLabel->setObjectName("ToolFieldLabel");
     m_statusLabel->setWordWrap(true);
-    leftCol->addWidget(m_statusLabel);
+    topGridRow->addWidget(m_statusLabel, 1);
+    leftCol->addLayout(topGridRow);
 
     m_progressBar = new QProgressBar(this);
     m_progressBar->setRange(0, 0);
@@ -963,17 +976,52 @@ void PageOrganizerWidget::dragEnterEvent(QDragEnterEvent* event) {
 }
 
 void PageOrganizerWidget::dropEvent(QDropEvent* event) {
+    QStringList pdfs;
     for (const QUrl& u : event->mimeData()->urls()) {
         if (u.isLocalFile() && u.toLocalFile().endsWith(".pdf", Qt::CaseInsensitive)) {
-            loadPdfPath(u.toLocalFile());
-            return;
+            pdfs.append(u.toLocalFile());
         }
+    }
+    if (pdfs.isEmpty()) return;
+    if (m_sourcePath.isEmpty()) {
+        loadPdfPath(pdfs.takeFirst());
+    }
+    for (const QString& p : pdfs) {
+        appendPdfPages(p);
     }
 }
 
 void PageOrganizerWidget::openSourcePdf() {
     const QString path = QFileDialog::getOpenFileName(this, "Open PDF to Organize", {}, "PDF Files (*.pdf)");
     if (!path.isEmpty()) loadPdfPath(path);
+}
+
+void PageOrganizerWidget::promptAddPdfPages() {
+    const QStringList paths = QFileDialog::getOpenFileNames(
+        this, "Add Pages from PDF", {}, "PDF Files (*.pdf)");
+    for (const QString& p : paths) {
+        if (m_sourcePath.isEmpty()) {
+            loadPdfPath(p);
+        } else {
+            appendPdfPages(p);
+        }
+    }
+}
+
+QString PageOrganizerWidget::thumbCacheKey(const QString& path, int origIndex) {
+    return path + QLatin1Char('#') + QString::number(origIndex);
+}
+
+void PageOrganizerWidget::cancelThumbnailWorkers(bool waitForExit) {
+    ++m_thumbGen;
+    if (waitForExit) {
+        for (auto& fut : m_thumbFutures) {
+            if (fut.isRunning()) {
+                fut.waitForFinished();
+            }
+        }
+        m_thumbFutures.clear();
+    }
 }
 
 void PageOrganizerWidget::loadPdfPath(const QString& rawPath) {
@@ -985,6 +1033,7 @@ void PageOrganizerWidget::loadPdfPath(const QString& rawPath) {
         emit notifyRequested(QString("Could not open PDF: %1").arg(pcRes.error().message), 3);
         return;
     }
+    cancelThumbnailWorkers(false);
     m_sourcePath = path;
     m_origPageCount = pcRes.value();
     m_thumbCache.clear();
@@ -993,12 +1042,61 @@ void PageOrganizerWidget::loadPdfPath(const QString& rawPath) {
     rebuildGridFromOriginal();
 }
 
+void PageOrganizerWidget::appendPdfPages(const QString& rawPath) {
+    if (rawPath.isEmpty()) return;
+    if (m_sourcePath.isEmpty()) {
+        loadPdfPath(rawPath);
+        return;
+    }
+    const QString path = m_resolvePdfFn ? m_resolvePdfFn(rawPath) : rawPath;
+    if (path.isEmpty()) return;
+    QpdfEngine qpdf;
+    const auto pcRes = qpdf.getPageCount(path);
+    if (pcRes.isErr()) {
+        emit notifyRequested(QString("Could not add PDF: %1").arg(pcRes.error().message), 3);
+        return;
+    }
+    const int addedCount = pcRes.value();
+    if (addedCount <= 0) return;
+
+    pushUndoSnapshot();
+    const QIcon phIcon = makePlaceholderIcon();
+    const QString fileName = QFileInfo(path).fileName();
+    int firstNewRow = m_grid->count();
+    for (int i = 0; i < addedCount; ++i) {
+        auto* item = new QListWidgetItem(phIcon, QString("Page %1").arg(i + 1));
+        item->setData(kRoleOrigIndex, i);
+        item->setData(kRoleRotation, 0);
+        item->setData(kRoleSourcePath, path);
+        item->setToolTip(QString("%1 · Page %2").arg(fileName).arg(i + 1));
+        item->setTextAlignment(Qt::AlignHCenter);
+        const QString key = thumbCacheKey(path, i);
+        if (m_thumbCache.contains(key)) {
+            item->setIcon(makeUniformThumbIcon(m_thumbCache[key], 0));
+        }
+        m_grid->addItem(item);
+    }
+    m_grid->doItemsLayout();
+    if (firstNewRow < m_grid->count()) {
+        m_grid->scrollToItem(m_grid->item(firstNewRow));
+    }
+    relabelAllPages();
+    startThumbnailRender(path, addedCount);
+    emit notifyRequested(
+        QString("Added %1 page%2 from %3").arg(addedCount).arg(addedCount == 1 ? "" : "s", fileName), 1);
+}
+
 PageOrganizerWidget::OrganizerSnapshot PageOrganizerWidget::captureState() const {
     OrganizerSnapshot snap;
     snap.reserve(m_grid->count());
     for (int i = 0; i < m_grid->count(); ++i) {
         auto* it = m_grid->item(i);
-        snap.append(PageState{it->data(kRoleOrigIndex).toInt(), it->data(kRoleRotation).toInt()});
+        const QString src = it->data(kRoleSourcePath).toString();
+        snap.append(PageState{
+            src.isEmpty() ? m_sourcePath : src,
+            it->data(kRoleOrigIndex).toInt(),
+            it->data(kRoleRotation).toInt()
+        });
     }
     return snap;
 }
@@ -1017,12 +1115,16 @@ void PageOrganizerWidget::restoreState(const OrganizerSnapshot& state) {
     m_grid->clear();
     const QIcon phIcon = makePlaceholderIcon();
     for (const PageState& ps : state) {
+        const QString src = ps.sourcePath.isEmpty() ? m_sourcePath : ps.sourcePath;
         auto* item = new QListWidgetItem(phIcon, QString("Page %1").arg(ps.origIndex + 1));
         item->setData(kRoleOrigIndex, ps.origIndex);
         item->setData(kRoleRotation, ps.rotation);
+        item->setData(kRoleSourcePath, src);
+        item->setToolTip(QString("%1 · Page %2").arg(QFileInfo(src).fileName()).arg(ps.origIndex + 1));
         item->setTextAlignment(Qt::AlignHCenter);
-        if (m_thumbCache.contains(ps.origIndex)) {
-            item->setIcon(makeUniformThumbIcon(m_thumbCache[ps.origIndex], ps.rotation));
+        const QString key = thumbCacheKey(src, ps.origIndex);
+        if (m_thumbCache.contains(key)) {
+            item->setIcon(makeUniformThumbIcon(m_thumbCache[key], ps.rotation));
         }
         m_grid->addItem(item);
     }
@@ -1044,24 +1146,41 @@ void PageOrganizerWidget::redo() {
 }
 
 void PageOrganizerWidget::relabelAllPages() {
+    int distinctSources = 0;
+    QSet<QString> seen;
     for (int i = 0; i < m_grid->count(); ++i) {
         auto* item = m_grid->item(i);
         const int orig = item->data(kRoleOrigIndex).toInt();
         const int rot = item->data(kRoleRotation).toInt();
-        QString lbl = QString("%1 · Page %2").arg(i + 1).arg(orig + 1);
+        QString src = item->data(kRoleSourcePath).toString();
+        if (src.isEmpty()) src = m_sourcePath;
+        seen.insert(src);
+        const bool isExternal = (!m_sourcePath.isEmpty() && src != m_sourcePath);
+        QString lbl = QString("%1 · Page %2%3").arg(i + 1).arg(orig + 1).arg(isExternal ? " +" : "");
         if (rot != 0) lbl += QString(" (%1°)").arg(rot);
         item->setText(lbl);
+        if (!src.isEmpty()) {
+            item->setToolTip(QString("%1 · Page %2").arg(QFileInfo(src).fileName()).arg(orig + 1));
+        }
     }
+    distinctSources = seen.size();
     const int count = m_grid->count();
     if (m_resultPagesLbl) {
         m_resultPagesLbl->setText(QString("%1 page%2").arg(count).arg(count == 1 ? "" : "s"));
     }
     if (!m_sourcePath.isEmpty()) {
         if (m_header) {
-            m_header->setFileChip(QString("%1 · %2 page%3")
-                                      .arg(QFileInfo(m_sourcePath).fileName())
-                                      .arg(count)
-                                      .arg(count == 1 ? "" : "s"));
+            const QString chip = (distinctSources > 1)
+                ? QString("%1 + %2 PDF · %3 page%4")
+                      .arg(QFileInfo(m_sourcePath).fileName())
+                      .arg(distinctSources - 1)
+                      .arg(count)
+                      .arg(count == 1 ? "" : "s")
+                : QString("%1 · %2 page%3")
+                      .arg(QFileInfo(m_sourcePath).fileName())
+                      .arg(count)
+                      .arg(count == 1 ? "" : "s");
+            m_header->setFileChip(chip);
         }
         m_statusLabel->setText("Drag pages to reorder · Ctrl+Click for multi-select · Double-click to preview");
     }
@@ -1073,25 +1192,29 @@ void PageOrganizerWidget::rebuildGridFromOriginal() {
     if (m_sourcePath.isEmpty() || m_origPageCount <= 0) return;
 
     const QIcon phIcon = makePlaceholderIcon();
+    const QString fileName = QFileInfo(m_sourcePath).fileName();
 
     for (int i = 0; i < m_origPageCount; ++i) {
         auto* item = new QListWidgetItem(phIcon, QString("%1 · Page %2").arg(i + 1).arg(i + 1));
         item->setData(kRoleOrigIndex, i);
         item->setData(kRoleRotation, 0);
+        item->setData(kRoleSourcePath, m_sourcePath);
+        item->setToolTip(QString("%1 · Page %2").arg(fileName).arg(i + 1));
         item->setTextAlignment(Qt::AlignHCenter);
-        if (m_thumbCache.contains(i)) {
-            item->setIcon(makeUniformThumbIcon(m_thumbCache[i], 0));
+        const QString key = thumbCacheKey(m_sourcePath, i);
+        if (m_thumbCache.contains(key)) {
+            item->setIcon(makeUniformThumbIcon(m_thumbCache[key], 0));
         }
         m_grid->addItem(item);
     }
     relabelAllPages();
+    startThumbnailRender(m_sourcePath, m_origPageCount);
+}
 
-    if (m_thumbCache.size() == m_origPageCount) return;
-
-    const QString path = m_sourcePath;
-    const int count = m_origPageCount;
-    const uint64_t gen = ++m_thumbGen;
-    m_thumbFuture = QtConcurrent::run([this, path, count, gen]() {
+void PageOrganizerWidget::startThumbnailRender(const QString& path, int count) {
+    if (path.isEmpty() || count <= 0) return;
+    const uint64_t gen = m_thumbGen.load(std::memory_order_relaxed);
+    QFuture<void> fut = QtConcurrent::run([this, path, count, gen]() {
         auto* engine = m_docManager->renderEngine();
         auto openRes = engine->openDocument(path);
         if (openRes.isErr()) return;
@@ -1100,15 +1223,18 @@ void PageOrganizerWidget::rebuildGridFromOriginal() {
             if (m_thumbGen.load(std::memory_order_relaxed) != gen) {
                 break;
             }
+            const QString key = thumbCacheKey(path, i);
             auto imgRes = engine->renderPage(id, i, 0.24, ReadingMode::Light);
             if (imgRes.isOk()) {
                 QImage img = std::move(imgRes).value();
-                QMetaObject::invokeMethod(this, [this, path, gen, i, img = std::move(img)]() {
-                    if (m_thumbGen.load(std::memory_order_relaxed) != gen || m_sourcePath != path) return;
-                    m_thumbCache.insert(i, img);
+                QMetaObject::invokeMethod(this, [this, path, key, gen, i, img = std::move(img)]() {
+                    if (m_thumbGen.load(std::memory_order_relaxed) != gen) return;
+                    m_thumbCache.insert(key, img);
                     for (int row = 0; row < m_grid->count(); ++row) {
                         auto* item = m_grid->item(row);
-                        if (item->data(kRoleOrigIndex).toInt() == i) {
+                        const QString itemSrc = item->data(kRoleSourcePath).toString();
+                        if ((itemSrc.isEmpty() ? m_sourcePath : itemSrc) == path &&
+                            item->data(kRoleOrigIndex).toInt() == i) {
                             const int rot = item->data(kRoleRotation).toInt();
                             item->setIcon(makeUniformThumbIcon(img, rot));
                         }
@@ -1119,6 +1245,7 @@ void PageOrganizerWidget::rebuildGridFromOriginal() {
         }
         engine->closeDocument(id);
     });
+    m_thumbFutures.append(fut);
 }
 
 void PageOrganizerWidget::moveSelectedBy(int delta) {
@@ -1189,10 +1316,12 @@ void PageOrganizerWidget::moveSelectedToPosition() {
 
 void PageOrganizerWidget::previewItem(QListWidgetItem* item) {
     if (!item || m_sourcePath.isEmpty()) return;
+    const QString src = item->data(kRoleSourcePath).toString();
+    const QString effectiveSrc = src.isEmpty() ? m_sourcePath : src;
     const int origIdx = item->data(kRoleOrigIndex).toInt();
     const int rot = item->data(kRoleRotation).toInt();
     const int slot = m_grid->row(item);
-    PagePreviewDialog dlg(m_docManager, m_sourcePath, origIdx, slot, rot, m_settings->theme(), this);
+    PagePreviewDialog dlg(m_docManager, effectiveSrc, origIdx, slot, rot, m_settings->theme(), this);
     dlg.exec();
 }
 
@@ -1201,11 +1330,13 @@ void PageOrganizerWidget::rotateSelected(int deltaDegrees) {
     if (selected.isEmpty()) return;
     pushUndoSnapshot();
     for (auto* item : selected) {
+        const QString src = item->data(kRoleSourcePath).toString();
         const int orig = item->data(kRoleOrigIndex).toInt();
         const int newRot = (item->data(kRoleRotation).toInt() + deltaDegrees + 360) % 360;
         item->setData(kRoleRotation, newRot);
-        if (m_thumbCache.contains(orig)) {
-            item->setIcon(makeUniformThumbIcon(m_thumbCache[orig], newRot));
+        const QString key = thumbCacheKey(src.isEmpty() ? m_sourcePath : src, orig);
+        if (m_thumbCache.contains(key)) {
+            item->setIcon(makeUniformThumbIcon(m_thumbCache[key], newRot));
         }
     }
     relabelAllPages();
@@ -1244,19 +1375,23 @@ void PageOrganizerWidget::extractSelected() {
         return;
     }
 
-    QVector<PageSpec> specs;
+    QVector<MultiPdfPageSpec> specs;
     for (int i = 0; i < m_grid->count(); ++i) {
         auto* item = m_grid->item(i);
         if (item->isSelected()) {
-            specs.append(PageSpec{item->data(kRoleOrigIndex).toInt(), item->data(kRoleRotation).toInt()});
+            const QString itemSrc = item->data(kRoleSourcePath).toString();
+            specs.append(MultiPdfPageSpec{
+                itemSrc.isEmpty() ? m_sourcePath : itemSrc,
+                item->data(kRoleOrigIndex).toInt(),
+                item->data(kRoleRotation).toInt()
+            });
         }
     }
 
     m_progressBar->show();
-    const QString src = m_sourcePath;
-    (void)QtConcurrent::run([this, src, specs, savePath]() {
+    (void)QtConcurrent::run([this, specs, savePath]() {
         QpdfEngine qpdf;
-        const auto res = qpdf.extractPages(src, specs, savePath);
+        const auto res = qpdf.assemblePages(specs, savePath, false);
         const int n = static_cast<int>(specs.size());
         QMetaObject::invokeMethod(this, [this, res, savePath, n]() {
             m_progressBar->hide();
@@ -1296,18 +1431,20 @@ void PageOrganizerWidget::saveInPlace() {
         m_closeOpenFileFn(m_sourcePath);
     }
 
-    // Stop any running background thumbnail loop and wait for it to close its file handle
+    // Stop any running background thumbnail loops and wait for them to close their file handles
     // so Windows allows replacing the file immediately on the first Save click.
-    ++m_thumbGen;
-    if (m_thumbFuture.isRunning()) {
-        m_thumbFuture.waitForFinished();
-    }
+    cancelThumbnailWorkers(true);
 
-    QVector<PageSpec> specs;
+    QVector<MultiPdfPageSpec> specs;
     specs.reserve(m_grid->count());
     for (int i = 0; i < m_grid->count(); ++i) {
         auto* item = m_grid->item(i);
-        specs.append(PageSpec{item->data(kRoleOrigIndex).toInt(), item->data(kRoleRotation).toInt()});
+        const QString itemSrc = item->data(kRoleSourcePath).toString();
+        specs.append(MultiPdfPageSpec{
+            itemSrc.isEmpty() ? m_sourcePath : itemSrc,
+            item->data(kRoleOrigIndex).toInt(),
+            item->data(kRoleRotation).toInt()
+        });
     }
 
     m_progressBar->show();
@@ -1316,7 +1453,7 @@ void PageOrganizerWidget::saveInPlace() {
     const QString src = m_sourcePath;
     (void)QtConcurrent::run([this, src, specs]() {
         QpdfEngine qpdf;
-        const auto res = qpdf.extractPages(src, specs, src, true);
+        const auto res = qpdf.assemblePages(specs, src, true);
         QMetaObject::invokeMethod(this, [this, res, src]() {
             m_progressBar->hide();
             m_saveInPlaceBtn->setEnabled(true);
@@ -1355,19 +1492,23 @@ void PageOrganizerWidget::saveOrganizedPdf() {
         return;
     }
 
-    QVector<PageSpec> specs;
+    QVector<MultiPdfPageSpec> specs;
     specs.reserve(m_grid->count());
     for (int i = 0; i < m_grid->count(); ++i) {
         auto* item = m_grid->item(i);
-        specs.append(PageSpec{item->data(kRoleOrigIndex).toInt(), item->data(kRoleRotation).toInt()});
+        const QString itemSrc = item->data(kRoleSourcePath).toString();
+        specs.append(MultiPdfPageSpec{
+            itemSrc.isEmpty() ? m_sourcePath : itemSrc,
+            item->data(kRoleOrigIndex).toInt(),
+            item->data(kRoleRotation).toInt()
+        });
     }
 
     m_progressBar->show();
     m_saveBtn->setEnabled(false);
-    const QString src = m_sourcePath;
-    (void)QtConcurrent::run([this, src, specs, savePath]() {
+    (void)QtConcurrent::run([this, specs, savePath]() {
         QpdfEngine qpdf;
-        const auto res = qpdf.extractPages(src, specs, savePath);
+        const auto res = qpdf.assemblePages(specs, savePath, false);
         QMetaObject::invokeMethod(this, [this, res, savePath]() {
             m_progressBar->hide();
             m_saveBtn->setEnabled(true);

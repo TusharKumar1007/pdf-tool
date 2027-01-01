@@ -7,6 +7,8 @@
 #include <qpdf/QPDFPageObjectHelper.hh>
 #include <qpdf/QPDFWriter.hh>
 #include <exception>
+#include <memory>
+#include <unordered_map>
 
 namespace pdfstudio {
 
@@ -111,6 +113,76 @@ Result<void> QpdfEngine::extractPages(const QString& inputPath,
     } catch (const std::exception& ex) {
         QFile::remove(tempPath);
         return Result<void>::err("QPDF_EXTRACT_FAILED", QString::fromUtf8(ex.what()));
+    }
+    return FileSafety::atomicReplace(tempPath, outputPath);
+}
+
+Result<void> QpdfEngine::assemblePages(const QVector<MultiPdfPageSpec>& pages,
+                                       const QString& outputPath,
+                                       bool allowInPlace) {
+    if (pages.isEmpty()) {
+        return Result<void>::err("NO_PAGES", "No pages specified.");
+    }
+
+    QStringList uniqueInputs;
+    for (const auto& spec : pages) {
+        if (!uniqueInputs.contains(spec.inputPath)) {
+            const auto inCheck = FileSafety::validateInputPdfPath(spec.inputPath);
+            if (inCheck.isErr()) return inCheck;
+            uniqueInputs.append(spec.inputPath);
+        }
+    }
+
+    const QStringList protectedSources = allowInPlace ? QStringList{} : uniqueInputs;
+    const auto outCheck = FileSafety::validateOutputPath(outputPath, protectedSources, true);
+    if (outCheck.isErr()) return outCheck;
+
+    const QString tempPath = FileSafety::createTempSiblingPath(outputPath);
+    try {
+        struct LoadedDoc {
+            std::unique_ptr<QPDF> pdf;
+            std::unique_ptr<QPDFPageDocumentHelper> helper;
+            std::vector<QPDFPageObjectHelper> allPages;
+        };
+        std::unordered_map<std::string, LoadedDoc> loaded;
+        loaded.reserve(static_cast<size_t>(uniqueInputs.size()));
+
+        for (const QString& path : uniqueInputs) {
+            const std::string key = path.toStdString();
+            LoadedDoc ld;
+            ld.pdf = std::make_unique<QPDF>();
+            ld.pdf->processFile(path.toUtf8().constData());
+            ld.helper = std::make_unique<QPDFPageDocumentHelper>(*ld.pdf);
+            ld.allPages = ld.helper->getAllPages();
+            loaded.emplace(key, std::move(ld));
+        }
+
+        QPDF outPdf;
+        outPdf.emptyPDF();
+        QPDFPageDocumentHelper outHelper(outPdf);
+
+        for (const auto& spec : pages) {
+            auto it = loaded.find(spec.inputPath.toStdString());
+            if (it == loaded.end()) continue;
+            const auto& allPages = it->second.allPages;
+            if (spec.zeroBasedIndex < 0 ||
+                static_cast<size_t>(spec.zeroBasedIndex) >= allPages.size()) {
+                QFile::remove(tempPath);
+                return Result<void>::err("PAGE_RANGE",
+                                         QString("Page %1 out of range.").arg(spec.zeroBasedIndex + 1));
+            }
+            QPDFPageObjectHelper page = allPages[static_cast<size_t>(spec.zeroBasedIndex)];
+            if (spec.rotationDeltaDegrees != 0) {
+                page.rotatePage(spec.rotationDeltaDegrees, true);
+            }
+            outHelper.addPage(page, false);
+        }
+
+        QPDFWriter writer(outPdf, tempPath.toUtf8().constData());
+        writer.write();
+    } catch (const std::exception& ex) {
+        QFile::remove(tempPath);
+        return Result<void>::err("QPDF_ASSEMBLE_FAILED", QString::fromUtf8(ex.what()));
     }
     return FileSafety::atomicReplace(tempPath, outputPath);
 }
