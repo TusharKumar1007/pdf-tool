@@ -62,6 +62,8 @@ add_library(pdfstudio_core STATIC
     src/engines/pdf/PdfSecurityEngine.cpp
     src/engines/pdf/PdfAnnotationEngine.hpp
     src/engines/pdf/PdfAnnotationEngine.cpp
+    src/engines/pdf/PdfFormEngine.hpp
+    src/engines/pdf/PdfFormEngine.cpp
     src/engines/convert/ZipArchive.hpp
     src/engines/convert/ZipArchive.cpp
     src/engines/convert/PdfTextAndLayoutExtractor.hpp
@@ -139,6 +141,12 @@ add_executable(PdfStudio WIN32
     src/modules/reader/OutlinePanel.cpp
     src/modules/reader/ReaderToolsPanel.hpp
     src/modules/reader/ReaderToolsPanel.cpp
+    src/modules/reader/FormsPanel.hpp
+    src/modules/reader/FormsPanel.cpp
+    src/modules/reader/SignatureDialog.hpp
+    src/modules/reader/SignatureDialog.cpp
+    src/modules/reader/LinksDialog.hpp
+    src/modules/reader/LinksDialog.cpp
     src/modules/reader/PrintDialog.hpp
     src/modules/reader/PrintDialog.cpp
     src/modules/reader/ThumbnailPanel.hpp
@@ -225,6 +233,7 @@ if(PDFSTUDIO_BUILD_TESTS AND EXISTS "${PDFAPP_DEPS_DIR}/googletest/CMakeLists.tx
         tests/unit/test_stage2_tools.cpp
         tests/unit/test_stage3.cpp
         tests/unit/test_stage4_convert.cpp
+        tests/unit/test_stage5_forms.cpp
     )
     target_link_libraries(PdfStudioTests PRIVATE
         pdfstudio_core

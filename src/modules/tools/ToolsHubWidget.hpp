@@ -99,9 +99,13 @@ private:
     void reflowHubGrid();
     void applyFilters();
     void setViewMode(bool listMode);
+    void applyThemeToTool(PdfToolId tool, AppTheme theme);
+    void ensureToolThemed(PdfToolId tool);
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
+    AppTheme m_activeTheme = AppTheme::Dark;
+    bool m_toolThemeDirty[12] = {};
     std::function<QString(const QString&)> m_resolvePdfFn;
     QStackedWidget* m_stack = nullptr;
     QFrame* m_heroCard = nullptr;

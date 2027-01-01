@@ -485,6 +485,7 @@ void ToolsHubWidget::resizeEvent(QResizeEvent* event) {
 }
 
 void ToolsHubWidget::openTool(PdfToolId tool) {
+    ensureToolThemed(tool);
     m_stack->setCurrentIndex(static_cast<int>(tool));
     if (tool == PdfToolId::Hub) {
         reflowHubGrid();
@@ -493,6 +494,7 @@ void ToolsHubWidget::openTool(PdfToolId tool) {
 }
 
 void ToolsHubWidget::openToolWithPdf(PdfToolId tool, const QString& pdfPath) {
+    ensureToolThemed(tool);
     if (pdfPath.isEmpty()) {
         m_stack->setCurrentIndex(static_cast<int>(tool));
         emit currentToolChanged(static_cast<int>(tool));
@@ -603,7 +605,33 @@ bool ToolsHubWidget::handleOpenShortcut() {
     }
 }
 
+void ToolsHubWidget::applyThemeToTool(PdfToolId tool, AppTheme theme) {
+    switch (tool) {
+    case PdfToolId::ImageToPdf:      m_imageToPdf->applyTheme(theme); break;
+    case PdfToolId::MergePdf:        m_mergePdf->applyTheme(theme); break;
+    case PdfToolId::SplitPdf:        m_splitPdf->applyTheme(theme); break;
+    case PdfToolId::PageOrganizer:   m_pageOrganizer->applyTheme(theme); break;
+    case PdfToolId::PdfToImages:     m_pdfToImages->applyTheme(theme); break;
+    case PdfToolId::CompressPdf:     m_compressPdf->applyTheme(theme); break;
+    case PdfToolId::RotateCrop:      m_rotateCrop->applyTheme(theme); break;
+    case PdfToolId::Metadata:        m_metadata->applyTheme(theme); break;
+    case PdfToolId::StampPdf:        m_stampPdf->applyTheme(theme); break;
+    case PdfToolId::ProtectPdf:      m_protectPdf->applyTheme(theme); break;
+    case PdfToolId::ConvertDocument: m_convertDoc->applyTheme(theme); break;
+    default: break;
+    }
+}
+
+void ToolsHubWidget::ensureToolThemed(PdfToolId tool) {
+    const int idx = static_cast<int>(tool);
+    if (idx > 0 && idx < 12 && m_toolThemeDirty[idx]) {
+        m_toolThemeDirty[idx] = false;
+        applyThemeToTool(tool, m_activeTheme);
+    }
+}
+
 void ToolsHubWidget::applyTheme(AppTheme theme) {
+    m_activeTheme = theme;
     const ThemePalette p = ThemeService::paletteFor(theme);
 
     // Crisp white SVG icons inside colorful rounded-square badges
@@ -722,17 +750,14 @@ void ToolsHubWidget::applyTheme(AppTheme theme) {
               theme == AppTheme::Dark ? "rgba(15, 23, 42, 0.72)" : p.surfaceBg.name()));
     }
 
-    m_imageToPdf->applyTheme(theme);
-    m_mergePdf->applyTheme(theme);
-    m_splitPdf->applyTheme(theme);
-    m_pageOrganizer->applyTheme(theme);
-    m_pdfToImages->applyTheme(theme);
-    m_compressPdf->applyTheme(theme);
-    m_rotateCrop->applyTheme(theme);
-    m_metadata->applyTheme(theme);
-    m_stampPdf->applyTheme(theme);
-    m_protectPdf->applyTheme(theme);
-    m_convertDoc->applyTheme(theme);
+    // Lazy-theme hidden tool screens so switching themes in Settings is instant (<100 ms)!
+    const int activeIdx = m_stack ? m_stack->currentIndex() : 0;
+    for (int i = 1; i < 12; ++i) {
+        m_toolThemeDirty[i] = (i != activeIdx);
+    }
+    if (activeIdx > 0 && activeIdx < 12) {
+        applyThemeToTool(static_cast<PdfToolId>(activeIdx), theme);
+    }
 }
 
 } // namespace pdfstudio

@@ -46,11 +46,13 @@ ToolTokens ToolTokens::forTheme(AppTheme theme, const QColor& accent, const QCol
 QString buildToolScreenQss(const QString& rootObjectName, const ToolTokens& t) {
     const QString borderCss = t.isDark
         ? QString("rgba(255, 255, 255, 0.09)")
-        : t.border.name();
+        : QString("rgba(15, 23, 42, 0.12)");
     const QString glowBg = t.isDark
         ? QString("qradialgradient(cx:0.42, cy:0.10, radius:0.95, fx:0.42, fy:0.08, stop:0 rgba(%1,%2,%3,0.16), stop:0.55 %4, stop:1 %4)")
               .arg(t.accent.red()).arg(t.accent.green()).arg(t.accent.blue()).arg(t.bg.name())
-        : t.bg.name();
+        : QString("qradialgradient(cx:0.42, cy:0.08, radius:0.95, fx:0.42, fy:0.06, stop:0 rgba(%1,%2,%3,0.08), stop:0.55 %4, stop:1 %4)")
+              .arg(t.accent.red()).arg(t.accent.green()).arg(t.accent.blue()).arg(t.bg.name());
+    const QString disabledText = t.isDark ? QString("rgba(248, 250, 252, 0.45)") : t.textSecondary.name();
 
     return QString(
         "QWidget#%1 { background: %2; }"
@@ -63,6 +65,7 @@ QString buildToolScreenQss(const QString& rootObjectName, const ToolTokens& t) {
         "QLabel#ToolFieldLabel {"
         "  color: %5; font-size: 12px; font-weight: 500; background: transparent;"
         "}"
+        "QCheckBox { color: %7; background: transparent; }"
         "QLineEdit#ToolInput, QSpinBox#ToolInput, QDoubleSpinBox#ToolInput, QComboBox#ToolInput {"
         "  background: %6; color: %7; border: 1px solid %4; border-radius: 10px;"
         "  min-height: 38px; max-height: 40px; padding: 0 10px; font-size: 13px; min-width: 0px;"
@@ -82,7 +85,7 @@ QString buildToolScreenQss(const QString& rootObjectName, const ToolTokens& t) {
         "  background: %9;"
         "}"
         "QPushButton#ToolPrimaryBtn:disabled {"
-        "  background: rgba(148, 163, 184, 0.25); color: rgba(248, 250, 252, 0.45);"
+        "  background: rgba(148, 163, 184, 0.25); color: %12;"
         "}"
         "QPushButton#ToolGhostBtn {"
         "  background: transparent; color: %7; border: 1px solid %4; border-radius: 10px;"
@@ -99,7 +102,8 @@ QString buildToolScreenQss(const QString& rootObjectName, const ToolTokens& t) {
           t.accent.name(),
           t.accentEnd.name(),
           t.accent.lighter(112).name(),
-          t.panelHover.name());
+          t.panelHover.name(),
+          disabledText);
 }
 
 // --- ToolHeaderBar ---

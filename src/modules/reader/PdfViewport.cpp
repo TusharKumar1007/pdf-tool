@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QColorDialog>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QFontMetricsF>
 #include <QFrame>
@@ -58,6 +59,7 @@ void PdfViewport::setDocument(const DocumentInfo& info) {
     m_currentPage = 0;
     m_searchMatches.clear();
     m_activeMatchIndex = -1;
+    m_links.clear();
     ++m_generation;
     recomputeLayout();
     verticalScrollBar()->setValue(0);
@@ -758,6 +760,20 @@ void PdfViewport::setPendingAnnotations(const QVector<PdfAnnotation>& pending) {
     viewport()->update();
 }
 
+void PdfViewport::setLinks(const QVector<PdfLinkInfo>& links) {
+    m_links = links;
+}
+
+const PdfLinkInfo* PdfViewport::linkAtPdfPoint(int pageIndex, const QPointF& pdfPt) const {
+    for (int i = static_cast<int>(m_links.size()) - 1; i >= 0; --i) {
+        const auto& l = m_links[i];
+        if (l.pageIndex == pageIndex && l.rectPdf.contains(pdfPt)) {
+            return &l;
+        }
+    }
+    return nullptr;
+}
+
 void PdfViewport::setTheme(AppTheme theme) {
     m_theme = theme;
 }
@@ -1022,6 +1038,7 @@ bool PdfViewport::copySelectedText() {
 }
 
 void PdfViewport::mousePressEvent(QMouseEvent* event) {
+    m_pressPos = event->pos();
     // Right-click on selected text opens the floating Copy / Markup / Remove popup
     if (event->button() == Qt::RightButton && !m_activeSelection.quadRects.isEmpty()) {
         showSelectionMenu(viewport()->mapToGlobal(event->pos() + QPoint(8, 10)));
@@ -1409,6 +1426,7 @@ void PdfViewport::mouseMoveEvent(QMouseEvent* event) {
         const int sy = verticalScrollBar()->value();
         const QPointF contentPos = event->position() + QPointF(sx, sy);
         bool overMovable = false;
+        bool overLink = false;
         bool overText = false;
         for (const auto& item : m_pageItems) {
             if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) {
@@ -1432,9 +1450,17 @@ void PdfViewport::mouseMoveEvent(QMouseEvent* event) {
                 }
             }
             if (!overMovable) {
-                QToolTip::hideText();
-                overText = m_docManager->renderEngine()->charIndexAtPos(
-                               m_doc.docId, item.pageIndex, pdfPt, 5.0) >= 0;
+                if (const PdfLinkInfo* lnk = linkAtPdfPoint(item.pageIndex, pdfPt)) {
+                    overLink = true;
+                    const QString tip = (lnk->kind == PdfLinkKind::Uri)
+                        ? QString("Open link: %1").arg(lnk->uri)
+                        : QString("Go to page %1").arg(lnk->targetPageIndex + 1);
+                    QToolTip::showText(event->globalPosition().toPoint(), tip, viewport());
+                } else {
+                    QToolTip::hideText();
+                    overText = m_docManager->renderEngine()->charIndexAtPos(
+                                   m_doc.docId, item.pageIndex, pdfPt, 5.0) >= 0;
+                }
             }
             break;
         }
@@ -1445,6 +1471,8 @@ void PdfViewport::mouseMoveEvent(QMouseEvent* event) {
             viewport()->setCursor(Qt::OpenHandCursor);
         } else if (overMovable) {
             viewport()->setCursor(Qt::SizeAllCursor);
+        } else if (overLink) {
+            viewport()->setCursor(Qt::PointingHandCursor);
         } else if (overText) {
             viewport()->setCursor(Qt::IBeamCursor);
         } else {
@@ -1478,6 +1506,31 @@ void PdfViewport::mouseReleaseEvent(QMouseEvent* event) {
 
     if (event->button() == Qt::LeftButton && m_selectingText) {
         m_selectingText = false;
+        const bool isPlainClick = (event->pos() - m_pressPos).manhattanLength() <= 5;
+        if (isPlainClick && m_annotTool == AnnotationTool::None && !(event->modifiers() & Qt::ControlModifier)) {
+            const int sx = horizontalScrollBar()->value();
+            const int sy = verticalScrollBar()->value();
+            const QPointF contentPos = event->position() + QPointF(sx, sy);
+            for (const auto& item : m_pageItems) {
+                if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) continue;
+                const double baseFactor = item.zoom * (96.0 / 72.0);
+                const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+                const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                                    pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+                if (const PdfLinkInfo* lnk = linkAtPdfPoint(item.pageIndex, pdfPt)) {
+                    m_activeSelection = TextSelectionInfo{};
+                    viewport()->update();
+                    if (lnk->kind == PdfLinkKind::Uri && !lnk->uri.trimmed().isEmpty()) {
+                        QDesktopServices::openUrl(QUrl(lnk->uri.trimmed()));
+                    } else if (lnk->kind == PdfLinkKind::InternalPage && lnk->targetPageIndex >= 0) {
+                        goToPage(lnk->targetPageIndex);
+                    }
+                    event->accept();
+                    return;
+                }
+                break;
+            }
+        }
         if (!m_activeSelection.quadRects.isEmpty() && m_activeSelection.charCount >= 1) {
             auto makeMarkupFromSelection = [this](AnnotationType type, const QColor& col) {
                 PdfAnnotation ann;
@@ -1598,6 +1651,35 @@ void PdfViewport::mouseReleaseEvent(QMouseEvent* event) {
         event->accept();
         return;
     }
+
+    // Handle plain left-click on PDF /Link annotations that have no selectable text beneath them
+    if (event->button() == Qt::LeftButton &&
+        m_annotTool == AnnotationTool::None &&
+        !(event->modifiers() & Qt::ControlModifier) &&
+        (event->pos() - m_pressPos).manhattanLength() <= 5 &&
+        !m_links.isEmpty()) {
+        const int sx = horizontalScrollBar()->value();
+        const int sy = verticalScrollBar()->value();
+        const QPointF contentPos = event->position() + QPointF(sx, sy);
+        for (const auto& item : m_pageItems) {
+            if (!item.rect.contains(contentPos) || item.pageIndex >= m_doc.pageSizesPts.size()) continue;
+            const double baseFactor = item.zoom * (96.0 / 72.0);
+            const double pageH = m_doc.pageSizesPts[item.pageIndex].height();
+            const QPointF pdfPt((contentPos.x() - item.rect.left()) / baseFactor,
+                                pageH - ((contentPos.y() - item.rect.top()) / baseFactor));
+            if (const PdfLinkInfo* lnk = linkAtPdfPoint(item.pageIndex, pdfPt)) {
+                if (lnk->kind == PdfLinkKind::Uri && !lnk->uri.trimmed().isEmpty()) {
+                    QDesktopServices::openUrl(QUrl(lnk->uri.trimmed()));
+                } else if (lnk->kind == PdfLinkKind::InternalPage && lnk->targetPageIndex >= 0) {
+                    goToPage(lnk->targetPageIndex);
+                }
+                event->accept();
+                return;
+            }
+            break;
+        }
+    }
+
     QAbstractScrollArea::mouseReleaseEvent(event);
 }
 

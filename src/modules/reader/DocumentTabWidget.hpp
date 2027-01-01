@@ -2,8 +2,10 @@
 
 #include "engines/pdf/IPdfRenderEngine.hpp"
 #include "engines/pdf/PdfAnnotationEngine.hpp"
+#include "engines/pdf/PdfFormEngine.hpp"
 #include "modules/reader/AnnotationToolbar.hpp"
 #include "modules/reader/AnnotationsPanel.hpp"
+#include "modules/reader/FormsPanel.hpp"
 #include "modules/reader/OutlinePanel.hpp"
 #include "modules/reader/PdfViewport.hpp"
 #include "modules/reader/ReaderToolsPanel.hpp"
@@ -19,6 +21,7 @@
 #include <QSet>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QToolButton>
 #include <QWidget>
 
 namespace pdfstudio {
@@ -60,21 +63,27 @@ signals:
 private:
     void saveAnnotations(bool inPlace);
     void refreshAnnotationsUi();
+    void saveFilledForm(bool flatten);
+    void signCurrentPage();
+    void insertImageOnCurrentPage();
+    void editDocumentLinks();
 
     DocumentInfo m_info;
     DocumentManager* m_docManager = nullptr;
     SearchService* m_searchService = nullptr;
 
     QWidget* m_leftPanelHost = nullptr;
-    QPushButton* m_leftThumbsBtn = nullptr;
-    QPushButton* m_leftOutlineBtn = nullptr;
-    QPushButton* m_leftNotesBtn = nullptr;
+    QToolButton* m_leftThumbsBtn = nullptr;
+    QToolButton* m_leftOutlineBtn = nullptr;
+    QToolButton* m_leftNotesBtn = nullptr;
+    QToolButton* m_leftFormsBtn = nullptr;
     QStackedWidget* m_leftPanelStack = nullptr;
     AnnotationToolbar* m_annotToolbar = nullptr;
     PdfViewport* m_viewport = nullptr;
     ThumbnailPanel* m_thumbs = nullptr;
     OutlinePanel* m_outline = nullptr;
     AnnotationsPanel* m_notesPanel = nullptr;
+    FormsPanel* m_formsPanel = nullptr;
     ReaderToolsPanel* m_toolsPanel = nullptr;
     SearchBar* m_searchBar = nullptr;
 

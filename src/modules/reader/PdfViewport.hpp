@@ -2,6 +2,7 @@
 
 #include "engines/pdf/IPdfRenderEngine.hpp"
 #include "engines/pdf/PdfAnnotationEngine.hpp"
+#include "engines/pdf/PdfFormEngine.hpp"
 #include "modules/reader/AnnotationToolbar.hpp"
 #include "services/DocumentManager.hpp"
 #include "settings/SettingsService.hpp"
@@ -53,6 +54,7 @@ public:
     void setAnnotationColor(const QColor& color);
     void setAnnotationStrokeWidth(double widthPts);
     void setPendingAnnotations(const QVector<PdfAnnotation>& pending);
+    void setLinks(const QVector<PdfLinkInfo>& links);
     void setTheme(AppTheme theme);
     bool copySelectedText();
     void onPageRendered(uint64_t docId, int pageIndex, int scaleKey, ReadingMode mode, bool isThumbnail);
@@ -107,6 +109,9 @@ private:
 
     QVector<SearchMatch> m_searchMatches;
     int m_activeMatchIndex = -1;
+    QVector<PdfLinkInfo> m_links;
+    QPoint m_pressPos;
+    const PdfLinkInfo* linkAtPdfPoint(int pageIndex, const QPointF& pdfPt) const;
     QTimer m_resizeRenderTimer;
     bool m_panning = false;
     QPoint m_lastPanPos;

@@ -51,11 +51,16 @@ Every stage must be built, tested, benchmarked, documented, and **explicitly app
 - Optional downloadable language packs (no bloated default bundle)
 - Batch OCR
 
-## Stage 6 — Advanced PDF Editing
-- Add text overlays, insert/move/resize images, edit links
-- Form filling & digital signatures / signature images
-- Honest distinction between overlay editing and native existing-text editing
+## Stage 6 — Advanced PDF Editing *(Complete)*
+- [x] Add text overlays, insert/move/resize/rotate images, edit links (clickable web URLs & page jumps, horizontal top-left layout, tight hitboxes)
+- [x] Form filling & digital signatures / signature images (adaptive background removal, strength slider, page range scopes, on-box rotate handle)
+- [x] Honest distinction between overlay editing and native existing-text editing
 
-## Stage 7 — Advanced Productivity (Future)
+## Stage 7 — Native Existing-Text Editing
+- Edit existing PDF text in-place (replace/delete words & lines cleanly)
+- Practical two-tier offline engine using PDFium + QPDF: matched-background redaction + styled replacement, plus content-stream text object editing (`BT ... ET` / `FPDFPageObj_Text*`)
+- Honest handling of subsetted custom fonts and multi-line paragraph reflow limitations
+
+## Stage 8 — Advanced Productivity (Future)
 - Document comparison, advanced compression, batch workflows, accessibility checks
 - Optional, privacy-first AI summarization/Q&A (strictly opt-in, never uploads without explicit consent)
