@@ -60,9 +60,10 @@ ReaderToolsPanel::ReaderToolsPanel(QWidget* parent) : QWidget(parent) {
         {4,  IconId::Layers,      "#F59E0B", "Page Organizer"},
     });
     addCategorySection(cl, "Edit && Enhance", {
+        {13, IconId::TypeText,    "#8B5CF6", "Edit PDF Text"},
         {6,  IconId::FitPage,     "#0891B2", "Compress PDF"},
         {7,  IconId::RotateCw,    "#3B82F6", "Rotate && Crop"},
-        {8,  IconId::Info,        "#8B5CF6", "Metadata Editor"},
+        {8,  IconId::Info,        "#6366F1", "Metadata Editor"},
         {12, IconId::Search,      "#06B6D4", "OCR && Scanned Docs"},
     });
     addCategorySection(cl, "Security", {

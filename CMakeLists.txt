@@ -64,6 +64,8 @@ add_library(pdfstudio_core STATIC
     src/engines/pdf/PdfAnnotationEngine.cpp
     src/engines/pdf/PdfFormEngine.hpp
     src/engines/pdf/PdfFormEngine.cpp
+    src/engines/pdf/PdfTextEditEngine.hpp
+    src/engines/pdf/PdfTextEditEngine.cpp
     src/engines/ocr/OcrEngine.hpp
     src/engines/ocr/OcrEngine.cpp
     src/engines/convert/ZipArchive.hpp
@@ -188,6 +190,8 @@ add_executable(PdfStudio WIN32
     src/modules/convert_pdf/ConvertDocumentWidget.cpp
     src/modules/ocr_pdf/OcrPdfWidget.hpp
     src/modules/ocr_pdf/OcrPdfWidget.cpp
+    src/modules/edit_text/EditTextWidget.hpp
+    src/modules/edit_text/EditTextWidget.cpp
     src/modules/tools/ToolsHubWidget.hpp
     src/modules/tools/ToolsHubWidget.cpp
     assets/resources.qrc
@@ -244,6 +248,7 @@ if(PDFSTUDIO_BUILD_TESTS AND EXISTS "${PDFAPP_DEPS_DIR}/googletest/CMakeLists.tx
         tests/unit/test_stage4_convert.cpp
         tests/unit/test_stage5_forms.cpp
         tests/unit/test_stage5_ocr.cpp
+        tests/unit/test_stage7_text_edit.cpp
     )
     target_link_libraries(PdfStudioTests PRIVATE
         pdfstudio_core
