@@ -1,11 +1,11 @@
 <#
 .SYNOPSIS
-    Packages PDF Studio v2.5.0 as a portable Windows x64 zip and (if Inno Setup is found)
+    Packages PDF Studio v2.6.0 as a portable Windows x64 zip and (if Inno Setup is found)
     compiles installer/installer.iss into out/pdf_studio_setup.exe.
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "2.5.0"
+    [string]$Version = "2.6.0"
 )
 
 Set-StrictMode -Version Latest

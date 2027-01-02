@@ -2,6 +2,7 @@
 
 #include "modules/compress_pdf/CompressPdfWidget.hpp"
 #include "modules/convert_pdf/ConvertDocumentWidget.hpp"
+#include "modules/edit_text/EditTextWidget.hpp"
 #include "modules/image_to_pdf/ImageToPdfWidget.hpp"
 #include "modules/merge_pdf/MergePdfWidget.hpp"
 #include "modules/metadata/MetadataWidget.hpp"
@@ -43,7 +44,8 @@ enum class PdfToolId : int {
     StampPdf = 9,
     ProtectPdf = 10,
     ConvertDocument = 11,
-    OcrPdf = 12
+    OcrPdf = 12,
+    EditText = 13
 };
 
 enum class ToolCategory : int {
@@ -107,7 +109,7 @@ private:
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
     AppTheme m_activeTheme = AppTheme::Dark;
-    bool m_toolThemeDirty[13] = {};
+    bool m_toolThemeDirty[14] = {};
     std::function<QString(const QString&)> m_resolvePdfFn;
     QStackedWidget* m_stack = nullptr;
     QFrame* m_heroCard = nullptr;
@@ -140,6 +142,7 @@ private:
     ProtectPdfWidget* m_protectPdf = nullptr;
     ConvertDocumentWidget* m_convertDoc = nullptr;
     OcrPdfWidget* m_ocrPdf = nullptr;
+    EditTextWidget* m_editText = nullptr;
 };
 
 } // namespace pdfstudio
