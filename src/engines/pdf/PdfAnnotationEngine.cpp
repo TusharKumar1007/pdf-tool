@@ -496,8 +496,9 @@ Result<void> PdfAnnotationEngine::saveAnnotations(const QString& inputPath,
     const auto inCheck = FileSafety::validateInputPdfPath(inputPath);
     if (inCheck.isErr()) return inCheck;
 
+    const QStringList protectedSources = allowOverwriteInPlace ? QStringList{} : QStringList{inputPath};
     const auto outCheck = FileSafety::validateOutputPath(
-        outputPath, {inputPath}, allowOverwriteInPlace);
+        outputPath, protectedSources, allowOverwriteInPlace);
     if (outCheck.isErr()) return outCheck;
 
     const QString tempPath = FileSafety::createTempSiblingPath(outputPath);

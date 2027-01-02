@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engines/ocr/OcrEngine.hpp"
 #include "engines/pdf/PdfFormEngine.hpp"
 #include "engines/pdf/PdfTextEditEngine.hpp"
 #include "engines/pdf/PdfiumEngine.hpp"
@@ -10,6 +11,8 @@
 #include <QColor>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFutureWatcher>
+#include <QHash>
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
@@ -24,6 +27,19 @@ namespace pdfstudio {
 
 class EditTextCanvas;
 
+enum class EditorMode {
+    Text = 0,
+    Shapes = 1,
+    ScannedText = 2
+};
+
+struct CachedScanPage {
+    OcrPageResult ocr;
+    QImage image;
+    QSizeF pagePts{612.0, 792.0};
+    qint64 bytesEstimate = 0;
+};
+
 class EditTextWidget : public QWidget {
     Q_OBJECT
 public:
@@ -32,6 +48,7 @@ public:
 
     void applyTheme(AppTheme theme);
     void setPdfPath(const QString& path);
+    void closeFileIfOpen(const QString& path);
     void setPdfResolverFn(std::function<QString(const QString&)> fn) { m_resolvePdf = std::move(fn); }
     void setCloseOpenFileFn(std::function<bool(const QString&)> fn) { m_closeOpenFile = std::move(fn); }
     bool openPrompt();
@@ -61,12 +78,17 @@ private:
     void addNewTextObject();
     void saveEditedPdf(bool inPlace);
     void updatePendingSummary();
+    void setEditorMode(EditorMode mode);
+    void triggerScanForCurrentPage();
+    void evictScanCacheToBudget();
+    void updateColorSwatchButton(QPushButton* btn, const QColor& color);
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
     std::function<QString(const QString&)> m_resolvePdf;
     std::function<bool(const QString&)> m_closeOpenFile;
     AppTheme m_theme = AppTheme::Dark;
+    EditorMode m_mode = EditorMode::Text;
 
     QString m_inputPath;
     QString m_displayPath;
@@ -83,15 +105,30 @@ private:
     QSizeF m_pageSizePts{612.0, 792.0};
 
     QVector<PdfTextObjectInfo> m_pageObjects;
+    QVector<PdfPathObjectInfo> m_pagePaths;
     QVector<PdfLinkInfo> m_allLinks;
     QVector<PdfTextEditOp> m_edits;
     QVector<QVector<PdfTextEditOp>> m_undoStack;
     QVector<QVector<PdfTextEditOp>> m_redoStack;
 
-    // Selection state: either an existing native objectIndex (>= 0) or an Added edit index in m_edits
+    // LRU cache for scanned-page OCR results & sampling images, bounded by SettingsService::editorCacheMB()
+    QHash<int, CachedScanPage> m_scanCache;
+    QList<int> m_scanCacheOrder;
+    qint64 m_scanCacheBytes = 0;
+    QFutureWatcher<Result<CachedScanPage>>* m_scanWatcher = nullptr;
+    int m_scanningPageIdx = -1;
+    uint64_t m_scanDocToken = 0;
+
+    // Selection state:
+    // - Text mode: m_selectedObjIdx (native text objectIndex) or m_selectedAddEditIdx (Add edit)
+    // - Shapes mode: m_selectedPathIdx (vector path objectIndex)
+    // - ScannedText mode: m_selectedScanWordIdx (index in current page's OCR words) or m_selectedAddEditIdx (ScanReplace edit)
     int m_selectedObjIdx = -1;
+    int m_selectedPathIdx = -1;
+    int m_selectedScanWordIdx = -1;
     int m_selectedAddEditIdx = -1;
     QColor m_activeColor = Qt::black;
+    QColor m_activeBgColor = Qt::white;
     bool m_updatingEditor = false;
 
     ToolHeaderBar* m_header = nullptr;
@@ -103,12 +140,20 @@ private:
     EditTextCanvas* m_canvas = nullptr;
     ToolPreviewBar* m_previewBar = nullptr;
 
+    QPushButton* m_modeTextBtn = nullptr;
+    QPushButton* m_modeShapesBtn = nullptr;
+    QPushButton* m_modeScanBtn = nullptr;
+    QLabel* m_scanStatusLbl = nullptr;
+    QPushButton* m_scanActionBtn = nullptr;
+
     QLabel* m_selBadge = nullptr;
     QLabel* m_subsetNote = nullptr;
     QPlainTextEdit* m_textEdit = nullptr;
     QComboBox* m_fontCombo = nullptr;
     QDoubleSpinBox* m_sizeSpin = nullptr;
     QPushButton* m_colorBtn = nullptr;
+    QWidget* m_bgColorRow = nullptr;
+    QPushButton* m_bgColorBtn = nullptr;
     QPushButton* m_boldBtn = nullptr;
     QPushButton* m_italicBtn = nullptr;
     QLineEdit* m_linkEdit = nullptr;

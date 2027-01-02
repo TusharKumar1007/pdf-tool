@@ -17,6 +17,8 @@
 #include <QIcon>
 #include <QKeySequence>
 #include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QShortcut>
@@ -275,6 +277,9 @@ MainWindow::MainWindow(SettingsService* settings, QWidget* parent)
     m_toolsWidget->setCloseOpenFileFn([this](const QString& path) {
         return m_readerWidget->closeFileIfOpen(path);
     });
+    m_readerWidget->setReleaseExternalHandlesFn([this](const QString& path) {
+        m_toolsWidget->releaseFileIfOpen(path);
+    });
     m_toolsWidget->setPdfResolverFn([this](const QString& path) {
         return resolvePdfForTool(path);
     });
@@ -403,8 +408,13 @@ void MainWindow::setupShortcuts() {
         promptOpenPdf();
     });
     connect(new QShortcut(QKeySequence::Save, this), &QShortcut::activated, this, [this] {
-        if (static_cast<NavPage>(m_stack->currentIndex()) == NavPage::Tools) {
+        const auto page = static_cast<NavPage>(m_stack->currentIndex());
+        if (page == NavPage::Tools) {
             m_toolsWidget->handleSaveShortcut();
+        } else if (page == NavPage::Reader) {
+            if (auto* tab = m_readerWidget->currentTab()) {
+                tab->saveAnnotations(true);
+            }
         }
     });
     connect(new QShortcut(QKeySequence::Find, this), &QShortcut::activated, this, [this] {
@@ -488,9 +498,14 @@ void MainWindow::setupShortcuts() {
             tab->redoAnnotation();
         }
     });
-    connect(new QShortcut(QKeySequence::Copy, this), &QShortcut::activated, this, [this] {
+    auto* copyShortcut = new QShortcut(QKeySequence::Copy, this);
+    copyShortcut->setContext(Qt::ApplicationShortcut);
+    connect(copyShortcut, &QShortcut::activated, this, [this] {
         QWidget* fw = QApplication::focusWidget();
-        if (qobject_cast<QLineEdit*>(fw) || qobject_cast<QAbstractSpinBox*>(fw)) return;
+        if (qobject_cast<QLineEdit*>(fw) || qobject_cast<QAbstractSpinBox*>(fw) ||
+            qobject_cast<QTextEdit*>(fw) || qobject_cast<QPlainTextEdit*>(fw)) {
+            return;
+        }
         if (static_cast<NavPage>(m_stack->currentIndex()) == NavPage::Reader) {
             if (auto* tab = m_readerWidget->currentTab()) {
                 tab->copySelectedText();

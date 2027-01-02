@@ -4,6 +4,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QWidget>
@@ -14,6 +15,8 @@ class SettingsWidget : public QWidget {
     Q_OBJECT
 public:
     explicit SettingsWidget(SettingsService* settings, QWidget* parent = nullptr);
+
+    void applyTheme(AppTheme theme);
 
 signals:
     void cacheLimitChanged(int maxMB);
@@ -26,6 +29,10 @@ private:
     QCheckBox* m_rememberLastDocCheck = nullptr;
     QLineEdit* m_outputFolderEdit = nullptr;
     QSpinBox* m_cacheMBSpin = nullptr;
+    QSpinBox* m_editorCacheSpin = nullptr;
+    QLabel* m_renderCacheBadge = nullptr;
+    QLabel* m_editorCacheBadge = nullptr;
+    QCheckBox* m_showPopupCheck = nullptr;
 };
 
 } // namespace pdfstudio

@@ -48,20 +48,24 @@ public:
     void undoAnnotation();
     void redoAnnotation();
     void copySelectedText();
+    void saveAnnotations(bool inPlace);
     void handlePageRendered(uint64_t docId, int pageIndex, int scaleKey, ReadingMode mode, bool isThumbnail);
     void handleTableOfContentsLoaded(uint64_t docId, const QVector<TocItem>& items);
     void handleSearchCompleted(uint64_t docId, const QString& query, const QVector<SearchMatch>& matches);
     void setSidebarVisibleState(bool visible);
     void applyTheme(AppTheme theme);
+    void setReleaseExternalHandlesFn(std::function<void(const QString&)> fn) {
+        m_releaseExternalHandles = std::move(fn);
+    }
 
 signals:
     void sidebarToggleRequested();
     void openInToolRequested(int toolId, const QString& filePath);
     void notifyRequested(const QString& message, int level);
     void fileExported(const QString& filePath, const QString& subtitle);
+    void reloadTabRequested(const QString& filePath);
 
 private:
-    void saveAnnotations(bool inPlace);
     void refreshAnnotationsUi();
     void saveFilledForm(bool flatten);
     void signCurrentPage();
@@ -70,6 +74,7 @@ private:
 
     DocumentInfo m_info;
     DocumentManager* m_docManager = nullptr;
+    std::function<void(const QString&)> m_releaseExternalHandles;
     SearchService* m_searchService = nullptr;
 
     QWidget* m_leftPanelHost = nullptr;

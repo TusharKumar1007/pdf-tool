@@ -69,6 +69,7 @@ public:
     void applyTheme(AppTheme theme);
     void setFileOpenChecker(std::function<bool(const QString&)> fn);
     void setCloseOpenFileFn(std::function<bool(const QString&)> fn);
+    void releaseFileIfOpen(const QString& path);
     void setPdfResolverFn(std::function<QString(const QString&)> fn);
     void setSaveBackFn(std::function<QString(const QString&)> fn);
     bool handleOpenShortcut();

@@ -45,6 +45,9 @@ public:
     int maxCacheMB() const;
     void setMaxCacheMB(int mb);
 
+    int editorCacheMB() const;
+    void setEditorCacheMB(int mb);
+
     bool showOutputPopup() const;
     void setShowOutputPopup(bool enabled);
 
@@ -60,6 +63,7 @@ signals:
     void readingModeChanged(pdfstudio::ReadingMode mode);
     void recentDocumentsChanged();
     void outputPopupSettingChanged(bool enabled);
+    void editorCacheLimitChanged(int mb);
 
 private:
     QSettings m_settings;

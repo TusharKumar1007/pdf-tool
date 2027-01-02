@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QTabWidget>
 #include <QWidget>
+#include <functional>
 
 namespace pdfstudio {
 
@@ -28,6 +29,9 @@ public:
     void closeCurrentTab();
     void setSidebarVisibleState(bool visible);
     void applyTheme(AppTheme theme);
+    void setReleaseExternalHandlesFn(std::function<void(const QString&)> fn) {
+        m_releaseExternalHandles = std::move(fn);
+    }
 
 signals:
     void sidebarToggleRequested();
@@ -39,6 +43,7 @@ signals:
 
 private:
     DocumentManager* m_docManager = nullptr;
+    std::function<void(const QString&)> m_releaseExternalHandles;
     SearchService* m_searchService = nullptr;
     SettingsService* m_settings = nullptr;
     QTabWidget* m_tabs = nullptr;

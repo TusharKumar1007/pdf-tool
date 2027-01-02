@@ -81,6 +81,16 @@ void SettingsService::setMaxCacheMB(int mb) {
     m_settings.setValue("performance/maxCacheMB_v2", std::clamp(mb, 32, 512));
 }
 
+int SettingsService::editorCacheMB() const {
+    return std::clamp(m_settings.value("performance/editorCacheMB", 128).toInt(), 32, 1024);
+}
+
+void SettingsService::setEditorCacheMB(int mb) {
+    const int clamped = std::clamp(mb, 32, 1024);
+    m_settings.setValue("performance/editorCacheMB", clamped);
+    emit editorCacheLimitChanged(clamped);
+}
+
 bool SettingsService::showOutputPopup() const {
     return m_settings.value("notifications/showOutputPopup", true).toBool();
 }

@@ -584,9 +584,7 @@ void DocumentTabWidget::redoAnnotation() {
 }
 
 void DocumentTabWidget::copySelectedText() {
-    if (m_viewport->copySelectedText()) {
-        emit notifyRequested("Copied selected text to clipboard.", 1);
-    }
+    m_viewport->copySelectedText();
 }
 
 void DocumentTabWidget::saveAnnotations(bool inPlace) {
@@ -612,19 +610,40 @@ void DocumentTabWidget::saveAnnotations(bool inPlace) {
         }
     }
 
-    // OS Save As dialog already confirms overwriting an existing file; for in-place we confirmed above.
-    const bool allowOverwrite = true;
-    const auto res = PdfAnnotationEngine::saveAnnotations(m_info.filePath, outPath, m_annotations, allowOverwrite);
+    const bool isSameFile = inPlace ||
+        (QFileInfo(outPath).canonicalFilePath().compare(
+             QFileInfo(m_info.filePath).canonicalFilePath(), Qt::CaseInsensitive) == 0);
+
+    // On Windows, PDFium holds an open file handle on the active tab (and possibly in tool previews).
+    // Release both before replacing the file in-place so atomicReplace succeeds cleanly.
+    if (isSameFile) {
+        if (m_releaseExternalHandles) {
+            m_releaseExternalHandles(outPath);
+        }
+        if (m_info.docId != 0) {
+            m_docManager->closeDocument(m_info.docId);
+            m_info.docId = 0;
+        }
+    }
+
+    const auto res = PdfAnnotationEngine::saveAnnotations(m_info.filePath, outPath, m_annotations, true);
     if (res.isErr()) {
+        // Reopen the handle so the user stays on this tab with their unsaved annotations intact!
+        if (isSameFile && m_info.docId == 0) {
+            auto reopen = m_docManager->renderEngine()->openDocument(m_info.filePath);
+            if (reopen.isOk()) {
+                m_info.docId = reopen.value().docId;
+            }
+        }
         emit notifyRequested(QString("Could not save annotations: %1").arg(res.error().message), 3);
         return;
     }
 
-    if (inPlace) {
+    if (isSameFile) {
         m_annotDirty = false;
-        refreshAnnotationsUi();
         emit notifyRequested("Annotations saved directly into PDF.", 1);
         emit fileExported(m_info.filePath, "Annotations Saved");
+        emit reloadTabRequested(m_info.filePath);
     } else {
         emit notifyRequested(QString("Saved annotated copy: %1").arg(QFileInfo(outPath).fileName()), 1);
         emit fileExported(outPath, "Annotated PDF Saved");

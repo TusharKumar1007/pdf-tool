@@ -16,12 +16,54 @@
 #include <QPainter>
 #include <QPalette>
 #include <QPixmap>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QtConcurrent/QtConcurrent>
 #include <algorithm>
+#include <cmath>
 
 namespace pdfstudio {
+
+namespace {
+
+QRectF ocrWordToPdfRect(const OcrWord& w, int imgW, int imgH, const QSizeF& pagePts) {
+    if (imgW <= 0 || imgH <= 0 || pagePts.width() <= 0 || pagePts.height() <= 0) return {};
+    const double sx = pagePts.width() / static_cast<double>(imgW);
+    const double sy = pagePts.height() / static_cast<double>(imgH);
+    const double left = w.rectPx.left() * sx;
+    const double width = w.rectPx.width() * sx;
+    const double height = w.rectPx.height() * sy;
+    const double bottom = pagePts.height() - (w.rectPx.bottom() * sy);
+    return QRectF(left, bottom, width, height);
+}
+
+QRectF findEnclosingLinePdfRect(const CachedScanPage& cache, const OcrWord& w, const QSizeF& pagePts) {
+    const QPointF center = w.rectPx.center();
+    for (const auto& line : cache.ocr.lines) {
+        if (line.rectPx.adjusted(-3, -3, 3, 3).contains(center) &&
+            cache.ocr.imageWidth > 0 && cache.ocr.imageHeight > 0) {
+            const double sx = pagePts.width() / static_cast<double>(cache.ocr.imageWidth);
+            const double sy = pagePts.height() / static_cast<double>(cache.ocr.imageHeight);
+            const double left = line.rectPx.left() * sx;
+            const double width = line.rectPx.width() * sx;
+            const double height = line.rectPx.height() * sy;
+            const double bottom = pagePts.height() - (line.rectPx.bottom() * sy);
+            return QRectF(left, bottom, width, height);
+        }
+    }
+    return {};
+}
+
+QRectF paddedPathHitRect(const QRectF& r) {
+    // Make thin 0.5pt horizontal/vertical lines effortless to hover and click
+    const double padX = (r.width() < 8.0) ? 4.5 : 2.0;
+    const double padY = (r.height() < 8.0) ? 4.5 : 2.0;
+    return r.adjusted(-padX, -padY, padX, padY);
+}
+
+} // namespace
 
 class EditTextCanvas : public QWidget {
 public:
@@ -33,14 +75,22 @@ public:
     void setPageState(const QImage& img,
                       const QSizeF& pagePts,
                       const QVector<PdfTextObjectInfo>& objects,
+                      const QVector<PdfPathObjectInfo>& paths,
+                      const QVector<OcrWord>& ocrWords,
+                      const QSize& ocrImgSize,
                       const QVector<PdfTextEditOp>& allEdits,
                       int pageIndex,
-                      int zoomPercent) {
+                      int zoomPercent,
+                      EditorMode mode) {
         m_pageImg = img;
         m_pagePts = (pagePts.width() > 1 && pagePts.height() > 1) ? pagePts : QSizeF(612, 792);
         m_objects = objects;
+        m_paths = paths;
+        m_ocrWords = ocrWords;
+        m_ocrImgSize = ocrImgSize;
         m_edits = allEdits;
         m_pageIndex = pageIndex;
+        m_mode = mode;
         m_zoom = std::clamp(zoomPercent, 50, 250) / 100.0;
         const QSize target(
             std::max(100, qRound(m_pagePts.width() * (96.0 / 72.0) * m_zoom)),
@@ -49,14 +99,17 @@ public:
         update();
     }
 
-    void setSelection(int objIdx, int addEditIdx) {
+    void setSelection(int objIdx, int pathIdx, int scanWordIdx, int addEditIdx) {
         m_selObjIdx = objIdx;
+        m_selPathIdx = pathIdx;
+        m_selScanWordIdx = scanWordIdx;
         m_selAddIdx = addEditIdx;
         update();
     }
 
-    std::function<void(int objIdx, int addEditIdx)> onSelect;
-    std::function<void(int objIdx, int addEditIdx, double newOriginX, double newOriginY)> onMoved;
+    std::function<void(int objIdx, int pathIdx, int scanWordIdx, int addEditIdx)> onSelect;
+    std::function<void(int objIdx, int pathIdx, int addEditIdx, double newOriginX, double newOriginY)> onMoved;
+    std::function<int(int scanWordIdx, double newOriginX, double newOriginY)> onPromoteScanWordDrag;
 
 protected:
     double pxPerPt() const {
@@ -65,6 +118,7 @@ protected:
 
     QRectF pdfToScreen(const QRectF& pr) const {
         const double s = pxPerPt();
+        // In Qt, QRectF(l, pdfBottom, w, h) stores pdfBottom in .top() and pdfTop in .bottom()
         return QRectF(pr.left() * s,
                       (m_pagePts.height() - pr.bottom()) * s,
                       pr.width() * s,
@@ -76,22 +130,44 @@ protected:
         return QPointF(sp.x() / s, m_pagePts.height() - (sp.y() / s));
     }
 
+    QRectF wordPdfRect(int idx) const {
+        if (idx < 0 || idx >= m_ocrWords.size()) return {};
+        return ocrWordToPdfRect(m_ocrWords[idx], m_ocrImgSize.width(), m_ocrImgSize.height(), m_pagePts);
+    }
+
     const PdfTextEditOp* findObjEdit(int objIdx) const {
         for (int i = m_edits.size() - 1; i >= 0; --i) {
             const auto& e = m_edits[i];
-            if (e.pageIndex == m_pageIndex && e.kind != TextEditKind::Add && e.objectIndex == objIdx) {
+            if (e.pageIndex == m_pageIndex &&
+                e.kind != TextEditKind::Add &&
+                e.kind != TextEditKind::ScanReplace &&
+                e.objectIndex == objIdx) {
                 return &e;
             }
         }
         return nullptr;
     }
 
-    int hitAddEdit(const QPointF& pdfPt) const {
+    int hitAddOrScanEdit(const QPointF& pdfPt) const {
         for (int i = m_edits.size() - 1; i >= 0; --i) {
             const auto& e = m_edits[i];
-            if (e.pageIndex != m_pageIndex || e.kind != TextEditKind::Add) continue;
+            if (e.pageIndex != m_pageIndex) continue;
+            if (e.kind != TextEditKind::Add && e.kind != TextEditKind::ScanReplace) continue;
             QRectF r = e.previewBoundsPdf;
-            if (r.isEmpty()) r = QRectF(e.originX, e.originY, std::max(40.0, e.newText.size() * e.fontSize * 0.55), e.fontSize * 1.25);
+            if (r.isEmpty()) {
+                if (e.kind == TextEditKind::ScanReplace && !e.newText.isEmpty()) {
+                    const double estW = std::max(24.0, e.newText.size() * e.fontSize * 0.55);
+                    r = QRectF(e.originX, e.originY - e.fontSize * 0.25, estW, e.fontSize * 1.25);
+                } else if (e.kind == TextEditKind::ScanReplace) {
+                    r = e.maskRectPdf;
+                } else {
+                    r = QRectF(e.originX, e.originY,
+                               std::max(40.0, e.newText.size() * e.fontSize * 0.55), e.fontSize * 1.25);
+                }
+            }
+            if (e.kind == TextEditKind::ScanReplace && !e.maskRectPdf.isEmpty()) {
+                r = r.united(e.maskRectPdf);
+            }
             if (r.adjusted(-3, -3, 3, 3).contains(pdfPt)) return i;
         }
         return -1;
@@ -102,6 +178,7 @@ protected:
             const auto& o = m_objects[i];
             QRectF hitRect = o.boundsPdf;
             if (const auto* ed = findObjEdit(o.objectIndex)) {
+                if (ed->kind == TextEditKind::Delete) continue;
                 if (ed->kind == TextEditKind::Replace || ed->kind == TextEditKind::Move) {
                     const double estW = std::max(24.0, ed->newText.size() * ed->fontSize * 0.56);
                     hitRect = QRectF(ed->originX, ed->originY - ed->fontSize * 0.25, estW, ed->fontSize * 1.25);
@@ -109,6 +186,40 @@ protected:
             }
             if (hitRect.adjusted(-2, -2, 2, 2).contains(pdfPt)) {
                 return o.objectIndex;
+            }
+        }
+        return -1;
+    }
+
+    int hitPath(const QPointF& pdfPt) const {
+        // Prefer smaller/thinner shapes first so clicking a line inside a box selects the line
+        int bestIdx = -1;
+        double bestArea = 1e18;
+        for (int i = m_paths.size() - 1; i >= 0; --i) {
+            const auto& p = m_paths[i];
+            QRectF r = p.boundsPdf;
+            if (const auto* ed = findObjEdit(p.objectIndex)) {
+                if (ed->kind == TextEditKind::Delete || ed->kind == TextEditKind::PathDelete) continue;
+                if (ed->kind == TextEditKind::PathMove) {
+                    r.moveTopLeft(QPointF(ed->originX, ed->originY));
+                }
+            }
+            if (paddedPathHitRect(r).contains(pdfPt)) {
+                const double area = std::max(1.0, r.width() * std::max(1.0, r.height()));
+                if (area < bestArea) {
+                    bestArea = area;
+                    bestIdx = p.objectIndex;
+                }
+            }
+        }
+        return bestIdx;
+    }
+
+    int hitScanWord(const QPointF& pdfPt) const {
+        for (int i = 0; i < m_ocrWords.size(); ++i) {
+            const QRectF r = wordPdfRect(i);
+            if (!r.isEmpty() && r.adjusted(-2, -2, 2, 2).contains(pdfPt)) {
+                return i;
             }
         }
         return -1;
@@ -122,20 +233,111 @@ protected:
         const QPointF pdfPt = screenToPdf(event->localPos());
 #endif
 
-        const int hitAdd = hitAddEdit(pdfPt);
-        if (hitAdd >= 0) {
+        if (m_mode == EditorMode::Shapes) {
+            const int hp = hitPath(pdfPt);
             m_selObjIdx = -1;
-            m_selAddIdx = hitAdd;
-            m_dragging = true;
-            m_dragStartPdf = pdfPt;
-            m_dragStartOrigin = QPointF(m_edits[hitAdd].originX, m_edits[hitAdd].originY);
-            if (onSelect) onSelect(-1, hitAdd);
+            m_selPathIdx = hp;
+            m_selScanWordIdx = -1;
+            m_selAddIdx = -1;
+            if (hp >= 0) {
+                double ox = 0, oy = 0;
+                if (const auto* ed = findObjEdit(hp)) {
+                    ox = ed->originX;
+                    oy = ed->originY;
+                } else {
+                    for (const auto& p : m_paths) {
+                        if (p.objectIndex == hp) {
+                            ox = p.boundsPdf.left();
+                            oy = p.boundsPdf.top(); // PDF bottom Y stored in QRectF::top()
+                            break;
+                        }
+                    }
+                }
+                m_dragging = true;
+                m_dragStartPdf = pdfPt;
+                m_dragStartOrigin = QPointF(ox, oy);
+            }
+            if (onSelect) onSelect(-1, m_selPathIdx, -1, -1);
             update();
             return;
         }
 
+        // In Text or ScannedText mode, allow clicking/dragging any added or scan-replaced item first
+        const int hitAdd = hitAddOrScanEdit(pdfPt);
+        if (hitAdd >= 0) {
+            m_selObjIdx = -1;
+            m_selPathIdx = -1;
+            m_selScanWordIdx = -1;
+            m_selAddIdx = hitAdd;
+            m_dragging = true;
+            m_dragStartPdf = pdfPt;
+            m_dragStartOrigin = QPointF(m_edits[hitAdd].originX, m_edits[hitAdd].originY);
+            if (onSelect) onSelect(-1, -1, -1, hitAdd);
+            update();
+            return;
+        }
+
+        if (m_mode == EditorMode::ScannedText) {
+            // If this spot already has a pending native Text Replace/Move edit, select that edit
+            // so the inspector shows the updated text instead of the stale OCR word underneath.
+            const int hitEditedObj = hitObject(pdfPt);
+            if (hitEditedObj >= 0 && findObjEdit(hitEditedObj) != nullptr) {
+                m_selObjIdx = hitEditedObj;
+                m_selPathIdx = -1;
+                m_selScanWordIdx = -1;
+                m_selAddIdx = -1;
+                m_dragging = false;
+                if (onSelect) onSelect(m_selObjIdx, -1, -1, -1);
+                update();
+                return;
+            }
+            const int hw = hitScanWord(pdfPt);
+            m_selObjIdx = -1;
+            m_selPathIdx = -1;
+            m_selScanWordIdx = hw;
+            m_selAddIdx = -1;
+            m_dragging = (hw >= 0);
+            m_dragScanWordIdx = hw;
+            if (hw >= 0) {
+                const QRectF wr = wordPdfRect(hw);
+                m_dragStartPdf = pdfPt;
+                m_dragStartOrigin = QPointF(wr.left(), wr.top() + wr.height() * 0.16);
+            }
+            if (onSelect) onSelect(-1, -1, hw, -1);
+            update();
+            return;
+        }
+
+        // Native Text mode
         const int hitObj = hitObject(pdfPt);
+        // If this native text object is covered by a ScanReplace edit on this page,
+        // select that ScanReplace edit instead of exposing the old pre-edit text underneath.
+        if (hitObj >= 0) {
+            for (const auto& o : m_objects) {
+                if (o.objectIndex == hitObj) {
+                    for (int i = m_edits.size() - 1; i >= 0; --i) {
+                        const auto& ed = m_edits[i];
+                        if (ed.pageIndex == m_pageIndex && ed.kind == TextEditKind::ScanReplace &&
+                            !ed.maskRectPdf.isEmpty() && ed.maskRectPdf.intersects(o.boundsPdf)) {
+                            m_selObjIdx = -1;
+                            m_selPathIdx = -1;
+                            m_selScanWordIdx = -1;
+                            m_selAddIdx = i;
+                            m_dragging = true;
+                            m_dragStartPdf = pdfPt;
+                            m_dragStartOrigin = QPointF(ed.originX, ed.originY);
+                            if (onSelect) onSelect(-1, -1, -1, i);
+                            update();
+                            return;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         m_selObjIdx = hitObj;
+        m_selPathIdx = -1;
+        m_selScanWordIdx = -1;
         m_selAddIdx = -1;
         if (hitObj >= 0) {
             double ox = 0, oy = 0;
@@ -151,7 +353,7 @@ protected:
             m_dragStartPdf = pdfPt;
             m_dragStartOrigin = QPointF(ox, oy);
         }
-        if (onSelect) onSelect(m_selObjIdx, m_selAddIdx);
+        if (onSelect) onSelect(m_selObjIdx, -1, -1, -1);
         update();
     }
 
@@ -163,19 +365,34 @@ protected:
 #endif
         if (m_dragging) {
             const QPointF delta = pdfPt - m_dragStartPdf;
-            if (delta.manhattanLength() > 1.5 && onMoved) {
+            if (delta.manhattanLength() > 1.5) {
                 setCursor(Qt::SizeAllCursor);
                 double nx = m_dragStartOrigin.x() + delta.x();
                 double ny = m_dragStartOrigin.y() + delta.y();
 
-                // Smart horizontal & vertical alignment snapping (within 5 pt tolerance)
-                constexpr double kSnapTol = 5.0;
+                // Promote a raw OCR scanned word into a movable ScanReplace edit on first drag!
+                if (m_dragScanWordIdx >= 0 && m_selAddIdx < 0 && onPromoteScanWordDrag) {
+                    const int newAddIdx = onPromoteScanWordDrag(m_dragScanWordIdx, nx, ny);
+                    m_dragScanWordIdx = -1;
+                    if (newAddIdx >= 0) {
+                        m_selScanWordIdx = -1;
+                        m_selAddIdx = newAddIdx;
+                    } else {
+                        m_dragging = false;
+                        return;
+                    }
+                }
+                if (!onMoved) return;
+
+                // Smart alignment snapping (hold Alt to disable snapping for free pixel-precise dragging)
+                const bool disableSnap = (event->modifiers() & Qt::AltModifier);
+                const bool draggingShape = (m_selPathIdx >= 0);
+                const double kSnapTol = draggingShape ? 2.5 : 5.0;
                 m_hasSnapX = false;
                 m_hasSnapY = false;
                 double bestDx = kSnapTol + 1.0;
                 double bestDy = kSnapTol + 1.0;
 
-                // Snap left edge to page margins or other text objects' left edge
                 auto trySnapX = [&](double candidateX) {
                     const double d = std::abs(nx - candidateX);
                     if (d <= kSnapTol && d < bestDx) {
@@ -195,48 +412,99 @@ protected:
                     }
                 };
 
-                trySnapX(72.0);
-                trySnapY(m_pagePts.height() * 0.5);
-                for (const auto& o : m_objects) {
-                    if (o.objectIndex == m_selObjIdx && m_selAddIdx < 0) continue;
-                    double ox = o.originX;
-                    double oy = o.originY;
-                    if (const auto* ed = findObjEdit(o.objectIndex)) {
-                        if (ed->kind == TextEditKind::Delete) continue;
-                        ox = ed->originX;
-                        oy = ed->originY;
+                if (!disableSnap) {
+                    if (draggingShape) {
+                        // Snap lines/shapes only to other lines/shapes with tight tolerance
+                        for (const auto& p : m_paths) {
+                            if (p.objectIndex == m_selPathIdx) continue;
+                            double px = p.boundsPdf.left();
+                            double py = p.boundsPdf.top();
+                            if (const auto* ed = findObjEdit(p.objectIndex)) {
+                                if (ed->kind == TextEditKind::PathDelete) continue;
+                                if (ed->kind == TextEditKind::PathMove) { px = ed->originX; py = ed->originY; }
+                            }
+                            trySnapX(px);
+                            trySnapY(py);
+                        }
+                    } else {
+                        trySnapX(72.0);
+                        trySnapY(m_pagePts.height() * 0.5);
+                        for (const auto& o : m_objects) {
+                            if (o.objectIndex == m_selObjIdx && m_selAddIdx < 0) continue;
+                            double ox = o.originX;
+                            double oy = o.originY;
+                            if (const auto* ed = findObjEdit(o.objectIndex)) {
+                                if (ed->kind == TextEditKind::Delete) continue;
+                                ox = ed->originX;
+                                oy = ed->originY;
+                            }
+                            trySnapX(ox);
+                            trySnapY(oy);
+                        }
+                        for (int i = 0; i < m_edits.size(); ++i) {
+                            if (i == m_selAddIdx) continue;
+                            const auto& ed = m_edits[i];
+                            if (ed.pageIndex != m_pageIndex ||
+                                (ed.kind != TextEditKind::Add && ed.kind != TextEditKind::ScanReplace)) continue;
+                            trySnapX(ed.originX);
+                            trySnapY(ed.originY);
+                        }
+                        // Also snap dragged scanned-text replacements to neighboring OCR words
+                        if (m_mode == EditorMode::ScannedText && !m_ocrWords.isEmpty()) {
+                            for (int i = 0; i < m_ocrWords.size(); ++i) {
+                                const QRectF wr = wordPdfRect(i);
+                                if (wr.isEmpty()) continue;
+                                trySnapX(wr.left());
+                                trySnapY(wr.top() + wr.height() * 0.16);
+                            }
+                        }
                     }
-                    trySnapX(ox);
-                    trySnapY(oy);
-                }
-                for (int i = 0; i < m_edits.size(); ++i) {
-                    if (i == m_selAddIdx) continue;
-                    const auto& ed = m_edits[i];
-                    if (ed.pageIndex != m_pageIndex || ed.kind != TextEditKind::Add) continue;
-                    trySnapX(ed.originX);
-                    trySnapY(ed.originY);
                 }
 
-                onMoved(m_selObjIdx, m_selAddIdx, nx, ny);
+                onMoved(m_selObjIdx, m_selPathIdx, m_selAddIdx, nx, ny);
                 update();
             }
             return;
         }
-        const int hAdd = hitAddEdit(pdfPt);
-        const int hObj = (hAdd >= 0) ? -1 : hitObject(pdfPt);
-        if (hAdd != m_hoverAddIdx || hObj != m_hoverObjIdx) {
+
+        if (m_mode == EditorMode::Shapes) {
+            const int hp = hitPath(pdfPt);
+            if (hp != m_hoverPathIdx) {
+                m_hoverPathIdx = hp;
+                m_hoverObjIdx = -1;
+                m_hoverScanWordIdx = -1;
+                m_hoverAddIdx = -1;
+                setCursor(hp >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+                update();
+            }
+            return;
+        }
+
+        const int hAdd = hitAddOrScanEdit(pdfPt);
+        const int hObj = (m_mode == EditorMode::Text && hAdd < 0) ? hitObject(pdfPt) : -1;
+        const int hWord = (m_mode == EditorMode::ScannedText && hAdd < 0) ? hitScanWord(pdfPt) : -1;
+        if (hAdd != m_hoverAddIdx || hObj != m_hoverObjIdx || hWord != m_hoverScanWordIdx || m_hoverPathIdx != -1) {
             m_hoverAddIdx = hAdd;
             m_hoverObjIdx = hObj;
-            setCursor((hAdd >= 0 || hObj >= 0) ? Qt::IBeamCursor : Qt::ArrowCursor);
+            m_hoverScanWordIdx = hWord;
+            m_hoverPathIdx = -1;
+            setCursor((hAdd >= 0 || hObj >= 0 || hWord >= 0) ? Qt::IBeamCursor : Qt::ArrowCursor);
             update();
         }
     }
 
     void mouseReleaseEvent(QMouseEvent*) override {
         m_dragging = false;
+        m_dragScanWordIdx = -1;
         m_hasSnapX = false;
         m_hasSnapY = false;
-        setCursor((m_hoverAddIdx >= 0 || m_hoverObjIdx >= 0) ? Qt::IBeamCursor : Qt::ArrowCursor);
+        if (m_mode == EditorMode::Shapes) {
+            setCursor(m_hoverPathIdx >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        } else {
+            setCursor((m_hoverAddIdx >= 0 || m_hoverObjIdx >= 0 || m_hoverScanWordIdx >= 0)
+                          ? Qt::IBeamCursor
+                          : Qt::ArrowCursor);
+        }
         update();
     }
 
@@ -265,22 +533,36 @@ protected:
             return f;
         };
 
-        // Pass 1: erase ALL original bounding boxes FIRST so a neighboring object's
-        // white cover box never clips moved/replaced text drawn in Pass 2!
+        // Pass 1: erase ALL original bounding boxes & draw ScanReplace background-matched masks FIRST
         for (const auto& obj : m_objects) {
             const auto* ed = findObjEdit(obj.objectIndex);
             if (!ed) continue;
             const QRectF sr = pdfToScreen(obj.boundsPdf);
             if (ed->kind == TextEditKind::Delete) {
-                p.fillRect(sr.adjusted(-1, -1, 1, 1), QColor(255, 255, 255, 240));
-                p.setPen(QPen(QColor(239, 68, 68, 190), 1.3, Qt::DashLine));
-                p.drawRect(sr);
+                p.fillRect(sr.adjusted(-1, -1, 1, 1), QColor(255, 255, 255, 250));
             } else if (ed->kind == TextEditKind::Replace || ed->kind == TextEditKind::Move) {
                 p.fillRect(sr.adjusted(-1, -1, 1, 1), QColor(255, 255, 255, 245));
             }
         }
+        for (const auto& path : m_paths) {
+            const auto* ed = findObjEdit(path.objectIndex);
+            if (!ed) continue;
+            // Use the tight actual path bounds (not hit-test padding) so nearby text above lines is never clipped
+            const double pad = std::max(0.8, path.strokeWidth * 0.65);
+            const QRectF sr = pdfToScreen(path.boundsPdf.adjusted(-pad, -pad, pad, pad));
+            if (ed->kind == TextEditKind::PathDelete || ed->kind == TextEditKind::PathMove) {
+                p.fillRect(sr, QColor(255, 255, 255, 250));
+            }
+        }
+        for (const auto& ed : m_edits) {
+            if (ed.pageIndex != m_pageIndex || ed.kind != TextEditKind::ScanReplace) continue;
+            const QRectF mr = ed.maskRectPdf.adjusted(-0.75, -0.75, 0.75, 0.75);
+            if (!mr.isEmpty()) {
+                p.fillRect(pdfToScreen(mr), ed.bgColor);
+            }
+        }
 
-        // Pass 2: draw all live moved/replaced text strings and hover/selection outlines ON TOP
+        // Pass 2: draw all live moved/replaced native text strings and hover/selection outlines
         for (const auto& obj : m_objects) {
             const auto* ed = findObjEdit(obj.objectIndex);
             const QRectF sr = pdfToScreen(obj.boundsPdf);
@@ -303,30 +585,101 @@ protected:
                 p.setPen(QPen(QColor("#8B5CF6"), 2.0));
                 p.setBrush(QColor(139, 92, 246, 22));
                 p.drawRoundedRect(selRect.adjusted(-2, -2, 2, 2), 3, 3);
-            } else if (isHover) {
+            } else if (isHover && m_mode == EditorMode::Text) {
                 p.setPen(QPen(QColor(139, 92, 246, 150), 1.2, Qt::DashLine));
                 p.setBrush(QColor(139, 92, 246, 12));
                 p.drawRoundedRect(selRect.adjusted(-1, -1, 1, 1), 2, 2);
             }
         }
 
-        // Draw newly added vector text previews
+        // Draw vector paths preview in Shapes mode (and moved shapes in all modes)
+        for (const auto& path : m_paths) {
+            const auto* ed = findObjEdit(path.objectIndex);
+            QRectF drawPdf = path.boundsPdf;
+            if (ed && ed->kind == TextEditKind::PathMove) {
+                drawPdf.moveTopLeft(QPointF(ed->originX, ed->originY));
+                const QRectF dst = pdfToScreen(drawPdf);
+                if (path.hasFill) p.fillRect(dst, path.fillColor);
+                if (path.hasStroke) {
+                    p.setPen(QPen(path.strokeColor, std::max(1.0, path.strokeWidth * s)));
+                    if (path.isHorizontalLine) {
+                        const double midY = dst.center().y();
+                        p.drawLine(QPointF(dst.left(), midY), QPointF(dst.right(), midY));
+                    } else if (path.isVerticalLine) {
+                        const double midX = dst.center().x();
+                        p.drawLine(QPointF(midX, dst.top()), QPointF(midX, dst.bottom()));
+                    } else {
+                        p.drawRect(dst);
+                    }
+                }
+            }
+
+            if (m_mode == EditorMode::Shapes && (!ed || ed->kind != TextEditKind::PathDelete)) {
+                const bool isSel = (path.objectIndex == m_selPathIdx);
+                const bool isHover = (path.objectIndex == m_hoverPathIdx && !isSel);
+                const QRectF sr = pdfToScreen(paddedPathHitRect(drawPdf));
+                if (isSel) {
+                    p.setPen(QPen(QColor("#06B6D4"), 2.0));
+                    p.setBrush(QColor(6, 182, 212, 28));
+                    p.drawRoundedRect(sr, 3, 3);
+                } else if (isHover) {
+                    p.setPen(QPen(QColor(6, 182, 212, 185), 1.4, Qt::DashLine));
+                    p.setBrush(QColor(6, 182, 212, 18));
+                    p.drawRoundedRect(sr, 3, 3);
+                } else {
+                    // Subtle resting outline so users can immediately see editable lines/underlines
+                    p.setPen(QPen(QColor(6, 182, 212, 65), 1.0, Qt::DotLine));
+                    p.setBrush(Qt::NoBrush);
+                    p.drawRect(sr);
+                }
+            }
+        }
+
+        // Draw OCR scanned-word overlays in ScannedText mode
+        if (m_mode == EditorMode::ScannedText) {
+            for (int i = 0; i < m_ocrWords.size(); ++i) {
+                const QRectF pr = wordPdfRect(i);
+                if (pr.isEmpty()) continue;
+                const QRectF sr = pdfToScreen(pr);
+                const bool isSel = (i == m_selScanWordIdx);
+                const bool isHover = (i == m_hoverScanWordIdx && !isSel);
+                if (isSel) {
+                    p.setPen(QPen(QColor("#10B981"), 2.0));
+                    p.setBrush(QColor(16, 185, 129, 28));
+                    p.drawRoundedRect(sr.adjusted(-2, -2, 2, 2), 3, 3);
+                } else if (isHover) {
+                    p.setPen(QPen(QColor(16, 185, 129, 190), 1.4));
+                    p.setBrush(QColor(16, 185, 129, 18));
+                    p.drawRoundedRect(sr.adjusted(-1, -1, 1, 1), 2, 2);
+                }
+            }
+        }
+
+        // Draw newly added & scan-replaced vector text previews
         for (int i = 0; i < m_edits.size(); ++i) {
             const auto& ed = m_edits[i];
-            if (ed.pageIndex != m_pageIndex || ed.kind != TextEditKind::Add) continue;
-            p.setFont(makePreviewFont(ed.stdFont, ed.fontSize));
-            p.setPen(ed.color);
-            const QPointF baseline(ed.originX * s, (m_pagePts.height() - ed.originY) * s);
-            p.drawText(baseline, ed.newText);
+            if (ed.pageIndex != m_pageIndex) continue;
+            if (ed.kind != TextEditKind::Add && ed.kind != TextEditKind::ScanReplace) continue;
 
-            const QFontMetricsF fm(p.font());
-            const QRectF br = QRectF(baseline.x(), baseline.y() - fm.ascent(),
-                                     std::max(24.0, fm.horizontalAdvance(ed.newText)), fm.height());
+            QRectF br;
+            if (!ed.newText.isEmpty()) {
+                p.setFont(makePreviewFont(ed.stdFont, ed.fontSize));
+                p.setPen(ed.color);
+                const QPointF baseline(ed.originX * s, (m_pagePts.height() - ed.originY) * s);
+                p.drawText(baseline, ed.newText);
+                const QFontMetricsF fm(p.font());
+                br = QRectF(baseline.x(), baseline.y() - fm.ascent(),
+                            std::max(24.0, fm.horizontalAdvance(ed.newText)), fm.height());
+            } else {
+                br = pdfToScreen(ed.maskRectPdf);
+            }
+
             const bool isSel = (i == m_selAddIdx);
             const bool isHover = (i == m_hoverAddIdx && !isSel);
             if (isSel || isHover) {
-                p.setPen(QPen(QColor("#8B5CF6"), isSel ? 2.0 : 1.2, isSel ? Qt::SolidLine : Qt::DashLine));
-                p.setBrush(QColor(139, 92, 246, isSel ? 20 : 10));
+                const QColor accent = (ed.kind == TextEditKind::ScanReplace) ? QColor("#10B981") : QColor("#8B5CF6");
+                p.setPen(QPen(accent, isSel ? 2.0 : 1.2, isSel ? Qt::SolidLine : Qt::DashLine));
+                p.setBrush(QColor(accent.red(), accent.green(), accent.blue(), isSel ? 22 : 10));
                 p.drawRoundedRect(br.adjusted(-2, -2, 2, 2), 3, 3);
             }
         }
@@ -349,13 +702,22 @@ private:
     QImage m_pageImg;
     QSizeF m_pagePts{612, 792};
     QVector<PdfTextObjectInfo> m_objects;
+    QVector<PdfPathObjectInfo> m_paths;
+    QVector<OcrWord> m_ocrWords;
+    QSize m_ocrImgSize;
     QVector<PdfTextEditOp> m_edits;
     int m_pageIndex = 0;
+    EditorMode m_mode = EditorMode::Text;
     double m_zoom = 1.0;
     int m_selObjIdx = -1;
+    int m_selPathIdx = -1;
+    int m_selScanWordIdx = -1;
     int m_selAddIdx = -1;
     int m_hoverObjIdx = -1;
+    int m_hoverPathIdx = -1;
+    int m_hoverScanWordIdx = -1;
     int m_hoverAddIdx = -1;
+    int m_dragScanWordIdx = -1;
     bool m_dragging = false;
     bool m_hasSnapX = false;
     bool m_hasSnapY = false;
@@ -370,6 +732,43 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     setObjectName("EditTextScreen");
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
+
+    m_scanWatcher = new QFutureWatcher<Result<CachedScanPage>>(this);
+    connect(m_scanWatcher, &QFutureWatcher<Result<CachedScanPage>>::finished, this, [this] {
+        const auto res = m_scanWatcher->result();
+        const int pageIdx = m_scanningPageIdx;
+        m_scanningPageIdx = -1;
+        if (m_inputPath.isEmpty() || pageIdx < 0) return;
+
+        if (res.isErr()) {
+            m_scanStatusLbl->setText("Scan failed");
+            emit notifyRequested(res.error().message, 3);
+            return;
+        }
+        CachedScanPage entry = res.value();
+        if (m_scanCache.contains(pageIdx)) {
+            m_scanCacheBytes -= m_scanCache[pageIdx].bytesEstimate;
+        }
+        m_scanCache.insert(pageIdx, entry);
+        m_scanCacheOrder.removeAll(pageIdx);
+        m_scanCacheOrder.append(pageIdx);
+        m_scanCacheBytes += entry.bytesEstimate;
+        evictScanCacheToBudget();
+
+        if (pageIdx == m_currentPage) {
+            m_scanStatusLbl->setText(QString("%1 word%2 detected")
+                                         .arg(entry.ocr.words.size())
+                                         .arg(entry.ocr.words.size() == 1 ? "" : "s"));
+            loadCurrentPage(false);
+            syncEditorFromSelection();
+        }
+    });
+
+    if (m_settings) {
+        connect(m_settings, &SettingsService::editorCacheLimitChanged, this, [this](int) {
+            evictScanCacheToBudget();
+        });
+    }
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(20, 14, 20, 18);
@@ -403,9 +802,62 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     mcLay->setContentsMargins(16, 14, 16, 14);
     mcLay->setSpacing(10);
 
+    // Mode bar: Text | Lines & Shapes | Scanned Text (OCR)
+    auto* modeRow = new QHBoxLayout();
+    modeRow->setSpacing(8);
+    auto* modeGroup = new QFrame(m_mainCard);
+    modeGroup->setObjectName("EditModeBar");
+    auto* mgLay = new QHBoxLayout(modeGroup);
+    mgLay->setContentsMargins(4, 4, 4, 4);
+    mgLay->setSpacing(4);
+
+    auto makeModeBtn = [&](const QString& label) {
+        auto* b = new QPushButton(label, modeGroup);
+        b->setObjectName("EditModeBtn");
+        b->setCheckable(true);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setMinimumHeight(30);
+        return b;
+    };
+    m_modeTextBtn = makeModeBtn("Text");
+    m_modeShapesBtn = makeModeBtn("Lines && Shapes");
+    m_modeScanBtn = makeModeBtn("Scanned Text");
+    m_modeTextBtn->setChecked(true);
+    mgLay->addWidget(m_modeTextBtn);
+    mgLay->addWidget(m_modeShapesBtn);
+    mgLay->addWidget(m_modeScanBtn);
+    modeRow->addWidget(modeGroup);
+
+    m_scanStatusLbl = new QLabel("", m_mainCard);
+    m_scanStatusLbl->setObjectName("EditSubtleNote");
+    modeRow->addStretch(1);
+    modeRow->addWidget(m_scanStatusLbl);
+
+    m_scanActionBtn = new QPushButton("Scan Page", m_mainCard);
+    m_scanActionBtn->setObjectName("EditHeaderBtn");
+    m_scanActionBtn->setCursor(Qt::PointingHandCursor);
+    m_scanActionBtn->setToolTip("Re-run OCR detection on the current page");
+    m_scanActionBtn->hide();
+    connect(m_scanActionBtn, &QPushButton::clicked, this, [this] {
+        if (m_scanCache.contains(m_currentPage)) {
+            m_scanCacheBytes = std::max<qint64>(0, m_scanCacheBytes - m_scanCache[m_currentPage].bytesEstimate);
+            m_scanCache.remove(m_currentPage);
+        }
+        m_scanCacheOrder.removeAll(m_currentPage);
+        triggerScanForCurrentPage();
+    });
+    modeRow->addWidget(m_scanActionBtn);
+    mcLay->addLayout(modeRow);
+
+    connect(m_modeTextBtn, &QPushButton::clicked, this, [this] { setEditorMode(EditorMode::Text); });
+    connect(m_modeShapesBtn, &QPushButton::clicked, this, [this] { setEditorMode(EditorMode::Shapes); });
+    connect(m_modeScanBtn, &QPushButton::clicked, this, [this] { setEditorMode(EditorMode::ScannedText); });
+
     m_centerStack = new QStackedWidget(m_mainCard);
     m_dropZone = new QPushButton(
-        "Drop a PDF here to edit its native text\n\nClick any text line to replace, move, restyle, or delete it\n100% offline processing",
+        "Drop a PDF here to edit text, lines, shapes, or scanned pages\n\n"
+        "Click any text line, vector underline, or scanned word to edit or delete it\n"
+        "100% offline processing",
         m_centerStack);
     m_dropZone->setObjectName("EditDropZone");
     m_dropZone->setCursor(Qt::PointingHandCursor);
@@ -461,7 +913,6 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     sl->setContentsMargins(18, 16, 18, 12);
     sl->setSpacing(10);
 
-    // Sleek panel header matching our reference design
     auto* phRow = new QHBoxLayout();
     phRow->setSpacing(10);
     auto* phIcon = new QLabel(inner);
@@ -471,7 +922,7 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     phIcon->setPixmap(Icons::get(IconId::TypeText, QColor("#C4B5FD"), 17).pixmap(17, 17));
     auto* phTextCol = new QVBoxLayout();
     phTextCol->setSpacing(1);
-    auto* phTitle = new QLabel("Edit Text", inner);
+    auto* phTitle = new QLabel("Edit Inspector", inner);
     phTitle->setObjectName("EditPanelTitle");
     m_selBadge = new QLabel("Click any text on the page to edit", inner);
     m_selBadge->setObjectName("EditSubtleNote");
@@ -532,7 +983,7 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
 
     auto* colCol = new QVBoxLayout();
     colCol->setSpacing(4);
-    auto* colLbl = new QLabel("Color", inner);
+    auto* colLbl = new QLabel("Ink Color", inner);
     colLbl->setObjectName("ToolFieldLabel");
     m_colorBtn = new QPushButton(inner);
     m_colorBtn->setObjectName("EditColorChip");
@@ -547,7 +998,23 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     rowSC->addLayout(colCol, 1);
     sl->addLayout(rowSC);
 
-    // Compact Bold / Italic toggles synced to the active Standard-14 font family
+    // Background cover color chip (visible in Scanned Text mode)
+    m_bgColorRow = new QWidget(inner);
+    auto* bgLay = new QVBoxLayout(m_bgColorRow);
+    bgLay->setContentsMargins(0, 0, 0, 0);
+    bgLay->setSpacing(4);
+    auto* bgLbl = new QLabel("Paper Background Match", m_bgColorRow);
+    bgLbl->setObjectName("ToolFieldLabel");
+    m_bgColorBtn = new QPushButton(m_bgColorRow);
+    m_bgColorBtn->setObjectName("EditColorChip");
+    m_bgColorBtn->setMinimumHeight(36);
+    m_bgColorBtn->setCursor(Qt::PointingHandCursor);
+    m_bgColorBtn->setToolTip("Auto-sampled paper color behind scanned word (click to adjust)");
+    bgLay->addWidget(bgLbl);
+    bgLay->addWidget(m_bgColorBtn);
+    m_bgColorRow->hide();
+    sl->addWidget(m_bgColorRow);
+
     auto* biRow = new QHBoxLayout();
     biRow->setSpacing(6);
     m_boldBtn = new QPushButton("B", inner);
@@ -586,7 +1053,7 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     m_applyBtn->setObjectName("EditAccentBtn");
     m_applyBtn->setFixedHeight(36);
     m_applyBtn->setCursor(Qt::PointingHandCursor);
-    m_deleteBtn = new QPushButton("Delete Text", inner);
+    m_deleteBtn = new QPushButton("Delete", inner);
     m_deleteBtn->setObjectName("EditDangerBtn");
     m_deleteBtn->setFixedHeight(36);
     m_deleteBtn->setCursor(Qt::PointingHandCursor);
@@ -635,21 +1102,79 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     body->addWidget(m_settingsCard, 0);
     root->addLayout(body, 1);
 
-    // Wire canvas
-    m_canvas->onSelect = [this](int objIdx, int addEditIdx) {
+    // Wire canvas selection
+    m_canvas->onSelect = [this](int objIdx, int pathIdx, int scanWordIdx, int addEditIdx) {
         m_selectedObjIdx = objIdx;
+        m_selectedPathIdx = pathIdx;
+        m_selectedScanWordIdx = scanWordIdx;
         m_selectedAddEditIdx = addEditIdx;
         syncEditorFromSelection();
     };
-    m_canvas->onMoved = [this](int objIdx, int addEditIdx, double nx, double ny) {
+    // Promote any unedited OCR word into a draggable ScanReplace edit when the user drags it
+    m_canvas->onPromoteScanWordDrag = [this](int scanWordIdx, double nx, double ny) -> int {
+        if (!m_scanCache.contains(m_currentPage)) return -1;
+        const auto& cache = m_scanCache[m_currentPage];
+        if (scanWordIdx < 0 || scanWordIdx >= cache.ocr.words.size()) return -1;
+        const auto& w = cache.ocr.words[scanWordIdx];
+        const QRectF maskPdf = ocrWordToPdfRect(w, cache.ocr.imageWidth, cache.ocr.imageHeight, m_pageSizePts);
+        const QRectF linePdf = findEnclosingLinePdfRect(cache, w, m_pageSizePts);
+        const ScannedRegionColors colors = PdfTextEditEngine::sampleRegionColors(cache.image, m_pageSizePts, maskPdf, linePdf);
+        const bool hasDescender = w.text.contains(QRegularExpression("[gjpqy]"));
+        const double sizeFactor = hasDescender ? 1.08 : 1.28;
+
+        pushUndoSnapshot();
+        PdfTextEditOp op;
+        op.kind = TextEditKind::ScanReplace;
+        op.pageIndex = m_currentPage;
+        op.newText = w.text;
+        op.stdFont = colors.suggestedFont;
+        op.fontSize = std::clamp(maskPdf.height() * sizeFactor, 6.0, 96.0);
+        op.color = colors.foreground;
+        op.bgColor = colors.background;
+        op.maskRectPdf = maskPdf;
+        op.originX = nx;
+        op.originY = ny;
+        m_edits.append(op);
+        const int idx = static_cast<int>(m_edits.size()) - 1;
+        m_selectedScanWordIdx = -1;
+        m_selectedAddEditIdx = idx;
+        syncEditorFromSelection();
+        loadCurrentPage(false);
+        updatePendingSummary();
+        return idx;
+    };
+    // Wire canvas drag-to-move
+    m_canvas->onMoved = [this](int objIdx, int pathIdx, int addEditIdx, double nx, double ny) {
         if (addEditIdx >= 0 && addEditIdx < m_edits.size()) {
             m_edits[addEditIdx].originX = nx;
             m_edits[addEditIdx].originY = ny;
-        } else if (objIdx >= 0) {
-            // Find existing edit or create Replace edit with original text
+        } else if (pathIdx >= 0) {
             bool found = false;
             for (int i = m_edits.size() - 1; i >= 0; --i) {
-                if (m_edits[i].pageIndex == m_currentPage && m_edits[i].kind != TextEditKind::Add &&
+                if (m_edits[i].pageIndex == m_currentPage &&
+                    m_edits[i].kind == TextEditKind::PathMove &&
+                    m_edits[i].objectIndex == pathIdx) {
+                    m_edits[i].originX = nx;
+                    m_edits[i].originY = ny;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                PdfTextEditOp op;
+                op.kind = TextEditKind::PathMove;
+                op.pageIndex = m_currentPage;
+                op.objectIndex = pathIdx;
+                op.originX = nx;
+                op.originY = ny;
+                m_edits.append(op);
+            }
+        } else if (objIdx >= 0) {
+            bool found = false;
+            for (int i = m_edits.size() - 1; i >= 0; --i) {
+                if (m_edits[i].pageIndex == m_currentPage &&
+                    m_edits[i].kind != TextEditKind::Add &&
+                    m_edits[i].kind != TextEditKind::ScanReplace &&
                     m_edits[i].objectIndex == objIdx) {
                     m_edits[i].originX = nx;
                     m_edits[i].originY = ny;
@@ -661,7 +1186,6 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
                 for (const auto& o : m_pageObjects) {
                     if (o.objectIndex == objIdx) {
                         PdfTextEditOp op;
-                        // Move-only preserves the original embedded font, kerning, glyphs, and color!
                         op.kind = TextEditKind::Move;
                         op.pageIndex = m_currentPage;
                         op.objectIndex = objIdx;
@@ -677,15 +1201,15 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
                 }
             }
         }
-        m_canvas->setPageState(m_cachedImage, m_pageSizePts, m_pageObjects, m_edits, m_currentPage, m_zoomPercent);
+        loadCurrentPage(false);
         updatePendingSummary();
     };
 
     connect(m_previewBar, &ToolPreviewBar::prevPageRequested, this, [this] {
-        if (m_currentPage > 0) { --m_currentPage; loadCurrentPage(); }
+        if (m_currentPage > 0) { --m_currentPage; loadCurrentPage(true); if (m_mode == EditorMode::ScannedText) triggerScanForCurrentPage(); }
     });
     connect(m_previewBar, &ToolPreviewBar::nextPageRequested, this, [this] {
-        if (m_currentPage + 1 < m_pageCount) { ++m_currentPage; loadCurrentPage(); }
+        if (m_currentPage + 1 < m_pageCount) { ++m_currentPage; loadCurrentPage(true); if (m_mode == EditorMode::ScannedText) triggerScanForCurrentPage(); }
     });
     connect(m_previewBar, &ToolPreviewBar::zoomOutRequested, this, [this] {
         m_zoomPercent = std::max(50, m_zoomPercent - 15);
@@ -720,20 +1244,18 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     });
 
     connect(m_colorBtn, &QPushButton::clicked, this, [this] {
-        // When current color is pure black (Value=0), open picker with a bright default so dragging works on first click
         const QColor startColor = (m_activeColor.value() == 0) ? QColor("#2563EB") : m_activeColor;
-        const QColor picked = QColorDialog::getColor(startColor, this, "Text Color");
+        const QColor picked = QColorDialog::getColor(startColor, this, "Text Ink Color");
         if (picked.isValid()) {
             m_activeColor = picked;
-            m_colorBtn->setText("  " + m_activeColor.name().toUpper());
-            QPixmap dot(14, 14);
-            dot.fill(Qt::transparent);
-            QPainter dp(&dot);
-            dp.setRenderHint(QPainter::Antialiasing, true);
-            dp.setPen(QPen(QColor(255, 255, 255, 110), 1.0));
-            dp.setBrush(m_activeColor);
-            dp.drawEllipse(1, 1, 12, 12);
-            m_colorBtn->setIcon(QIcon(dot));
+            updateColorSwatchButton(m_colorBtn, m_activeColor);
+        }
+    });
+    connect(m_bgColorBtn, &QPushButton::clicked, this, [this] {
+        const QColor picked = QColorDialog::getColor(m_activeBgColor, this, "Paper Background Color");
+        if (picked.isValid()) {
+            m_activeBgColor = picked;
+            updateColorSwatchButton(m_bgColorBtn, m_activeBgColor);
         }
     });
     connect(m_applyBtn, &QPushButton::clicked, this, &EditTextWidget::applyCurrentEditorChange);
@@ -752,10 +1274,37 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
 }
 
 EditTextWidget::~EditTextWidget() {
+    ++m_scanDocToken;
     closePreviewDoc();
 }
 
+void EditTextWidget::updateColorSwatchButton(QPushButton* btn, const QColor& color) {
+    if (!btn) return;
+    btn->setText("  " + color.name().toUpper());
+    QPixmap dot(14, 14);
+    dot.fill(Qt::transparent);
+    QPainter dp(&dot);
+    dp.setRenderHint(QPainter::Antialiasing, true);
+    dp.setPen(QPen(QColor(255, 255, 255, 110), 1.0));
+    dp.setBrush(color);
+    dp.drawEllipse(1, 1, 12, 12);
+    btn->setIcon(QIcon(dot));
+}
+
+void EditTextWidget::evictScanCacheToBudget() {
+    const qint64 maxBytes = static_cast<qint64>(m_settings ? m_settings->editorCacheMB() : 128) * 1024LL * 1024LL;
+    while (m_scanCacheBytes > maxBytes && !m_scanCacheOrder.isEmpty()) {
+        const int evictPage = m_scanCacheOrder.takeFirst();
+        if (m_scanCache.contains(evictPage)) {
+            m_scanCacheBytes -= m_scanCache[evictPage].bytesEstimate;
+            m_scanCache.remove(evictPage);
+        }
+    }
+    if (m_scanCacheBytes < 0) m_scanCacheBytes = 0;
+}
+
 void EditTextWidget::closePreviewDoc() {
+    ++m_scanDocToken;
     if (m_previewDocId != 0) {
         m_previewEngine.closeDocument(m_previewDocId);
         m_previewDocId = 0;
@@ -763,6 +1312,95 @@ void EditTextWidget::closePreviewDoc() {
     m_cachedPageIdx = -1;
     m_cachedScaleKey = -1;
     m_cachedImage = QImage();
+    m_scanCache.clear();
+    m_scanCacheOrder.clear();
+    m_scanCacheBytes = 0;
+    m_scanningPageIdx = -1;
+}
+
+void EditTextWidget::setEditorMode(EditorMode mode) {
+    if (m_mode == mode) return;
+    m_mode = mode;
+    m_modeTextBtn->setChecked(mode == EditorMode::Text);
+    m_modeShapesBtn->setChecked(mode == EditorMode::Shapes);
+    m_modeScanBtn->setChecked(mode == EditorMode::ScannedText);
+    m_bgColorRow->setVisible(mode == EditorMode::ScannedText);
+    m_scanActionBtn->setVisible(mode == EditorMode::ScannedText && !m_inputPath.isEmpty());
+
+    m_selectedObjIdx = -1;
+    m_selectedPathIdx = -1;
+    m_selectedScanWordIdx = -1;
+    m_selectedAddEditIdx = -1;
+
+    if (mode == EditorMode::ScannedText) {
+        if (m_scanCache.contains(m_currentPage)) {
+            const auto& entry = m_scanCache[m_currentPage];
+            m_scanStatusLbl->setText(QString("%1 word%2 detected")
+                                         .arg(entry.ocr.words.size())
+                                         .arg(entry.ocr.words.size() == 1 ? "" : "s"));
+        } else {
+            triggerScanForCurrentPage();
+        }
+    } else if (mode == EditorMode::Shapes) {
+        m_scanStatusLbl->setText(QString("%1 vector shape%2")
+                                     .arg(m_pagePaths.size())
+                                     .arg(m_pagePaths.size() == 1 ? "" : "s"));
+    } else {
+        m_scanStatusLbl->clear();
+    }
+
+    syncEditorFromSelection();
+    loadCurrentPage(false);
+}
+
+void EditTextWidget::triggerScanForCurrentPage() {
+    if (m_inputPath.isEmpty() || m_previewDocId == 0) return;
+    if (!OcrEngine::isAvailable()) {
+        m_scanStatusLbl->setText("Offline OCR unavailable on this system");
+        return;
+    }
+    if (m_scanCache.contains(m_currentPage)) {
+        // Touch MRU
+        m_scanCacheOrder.removeAll(m_currentPage);
+        m_scanCacheOrder.append(m_currentPage);
+        const auto& entry = m_scanCache[m_currentPage];
+        m_scanStatusLbl->setText(QString("%1 word%2 detected")
+                                     .arg(entry.ocr.words.size())
+                                     .arg(entry.ocr.words.size() == 1 ? "" : "s"));
+        loadCurrentPage(false);
+        return;
+    }
+    if (m_scanWatcher->isRunning()) return;
+
+    m_scanningPageIdx = m_currentPage;
+    m_scanStatusLbl->setText("Scanning page with offline OCR…");
+    const QString pdfPath = m_inputPath;
+    const int pageIdx = m_currentPage;
+    const QSizeF pagePts = m_pageSizePts;
+
+    auto fut = QtConcurrent::run([pdfPath, pageIdx, pagePts]() -> Result<CachedScanPage> {
+        PdfiumEngine worker;
+        auto openR = worker.openDocument(pdfPath);
+        if (openR.isErr()) return Result<CachedScanPage>::err(openR.error());
+        const uint64_t docId = openR.value().docId;
+        // Render at ~200 DPI (200/72 ≈ 2.78x) for crisp OCR & accurate pixel color sampling
+        auto imgR = worker.renderPage(docId, pageIdx, 200.0 / 72.0, ReadingMode::Light);
+        worker.closeDocument(docId);
+        if (imgR.isErr()) return Result<CachedScanPage>::err(imgR.error());
+
+        QImage pageImg = imgR.value();
+        auto ocrR = OcrEngine::recognizeImage(pageImg);
+        if (ocrR.isErr()) return Result<CachedScanPage>::err(ocrR.error());
+
+        CachedScanPage entry;
+        entry.ocr = std::move(ocrR.value());
+        entry.image = std::move(pageImg);
+        entry.pagePts = pagePts;
+        entry.bytesEstimate = static_cast<qint64>(entry.image.sizeInBytes()) +
+                              static_cast<qint64>(entry.ocr.words.size()) * 128LL;
+        return Result<CachedScanPage>::ok(std::move(entry));
+    });
+    m_scanWatcher->setFuture(fut);
 }
 
 void EditTextWidget::applyTheme(AppTheme theme) {
@@ -775,6 +1413,16 @@ void EditTextWidget::applyTheme(AppTheme theme) {
 
     setStyleSheet(buildToolScreenQss("EditTextScreen", t) + QString(
         "QWidget#EditFooter { background: transparent; border: none; }"
+        "QFrame#EditModeBar { background: %1; border: 1px solid %3; border-radius: 10px; }"
+        "QPushButton#EditModeBtn {"
+        "  background: transparent; color: %2; border: none; border-radius: 7px;"
+        "  padding: 0 14px; font-size: 12.5px; font-weight: 600;"
+        "}"
+        "QPushButton#EditModeBtn:hover { color: %4; background: rgba(139,92,246,0.12); }"
+        "QPushButton#EditModeBtn:checked {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7C3AED, stop:1 #4F46E5);"
+        "  color: #FFFFFF;"
+        "}"
         "QScrollArea#EditCanvasScroll { background: %5; border: 1px solid %3; border-radius: 14px; }"
         "QPushButton#EditDropZone {"
         "  background: %1; color: %2; border: 2px dashed %3; border-radius: 16px;"
@@ -835,17 +1483,8 @@ void EditTextWidget::applyTheme(AppTheme theme) {
         ).arg(popupBg, t.textPrimary.name(), borderCss, popupHover));
     }
 
-    m_colorBtn->setText("  " + m_activeColor.name().toUpper());
-    {
-        QPixmap dot(14, 14);
-        dot.fill(Qt::transparent);
-        QPainter dp(&dot);
-        dp.setRenderHint(QPainter::Antialiasing, true);
-        dp.setPen(QPen(QColor(255, 255, 255, 110), 1.0));
-        dp.setBrush(m_activeColor);
-        dp.drawEllipse(1, 1, 12, 12);
-        m_colorBtn->setIcon(QIcon(dot));
-    }
+    updateColorSwatchButton(m_colorBtn, m_activeColor);
+    updateColorSwatchButton(m_bgColorBtn, m_activeBgColor);
     m_header->applyTokens(t);
     m_previewBar->applyTokens(t);
 }
@@ -854,8 +1493,26 @@ void EditTextWidget::setPdfPath(const QString& path) {
     loadPdfFile(path);
 }
 
+void EditTextWidget::closeFileIfOpen(const QString& path) {
+    if (path.isEmpty() || m_inputPath.isEmpty()) return;
+    const QString target = QFileInfo(path).absoluteFilePath();
+    const QString curIn = QFileInfo(m_inputPath).absoluteFilePath();
+    const QString curDisp = m_displayPath.isEmpty() ? QString{} : QFileInfo(m_displayPath).absoluteFilePath();
+    if (target.compare(curIn, Qt::CaseInsensitive) == 0 ||
+        (!curDisp.isEmpty() && target.compare(curDisp, Qt::CaseInsensitive) == 0)) {
+        closePreviewDoc();
+        m_inputPath.clear();
+        m_displayPath.clear();
+        m_pageCount = 0;
+        m_edits.clear();
+        m_centerStack->setCurrentIndex(0);
+        m_header->setFileChip("Choose file…");
+        updatePendingSummary();
+    }
+}
+
 bool EditTextWidget::openPrompt() {
-    const QString path = QFileDialog::getOpenFileName(this, "Open PDF to Edit Text", {}, "PDF Files (*.pdf)");
+    const QString path = QFileDialog::getOpenFileName(this, "Open PDF to Edit", {}, "PDF Files (*.pdf)");
     if (path.isEmpty()) return false;
     loadPdfFile(path);
     return true;
@@ -877,6 +1534,8 @@ void EditTextWidget::loadPdfFile(const QString& path) {
     m_undoStack.clear();
     m_redoStack.clear();
     m_selectedObjIdx = -1;
+    m_selectedPathIdx = -1;
+    m_selectedScanWordIdx = -1;
     m_selectedAddEditIdx = -1;
     m_currentPage = 0;
     m_zoomPercent = 100;
@@ -901,6 +1560,15 @@ void EditTextWidget::loadPdfFile(const QString& path) {
     m_centerStack->setCurrentIndex(1);
 
     loadCurrentPage(true);
+    if (m_mode == EditorMode::ScannedText) {
+        m_scanActionBtn->show();
+        triggerScanForCurrentPage();
+    } else if (m_pageObjects.isEmpty() && OcrEngine::isAvailable()) {
+        // Auto-suggest Scanned Text mode when a page has zero native vector text objects
+        m_scanStatusLbl->setText("Scanned page detected — click Scanned Text to edit");
+    } else {
+        m_scanStatusLbl->clear();
+    }
     syncEditorFromSelection();
     updatePendingSummary();
 }
@@ -922,12 +1590,29 @@ void EditTextWidget::loadCurrentPage(bool forceRender) {
         }
         auto objs = PdfTextEditEngine::readTextObjects(m_inputPath, m_currentPage);
         m_pageObjects = objs.isOk() ? objs.value() : QVector<PdfTextObjectInfo>{};
+        auto paths = PdfTextEditEngine::readPathObjects(m_inputPath, m_currentPage);
+        m_pagePaths = paths.isOk() ? paths.value() : QVector<PdfPathObjectInfo>{};
+
+        if (m_mode == EditorMode::Shapes) {
+            m_scanStatusLbl->setText(QString("%1 vector shape%2")
+                                         .arg(m_pagePaths.size())
+                                         .arg(m_pagePaths.size() == 1 ? "" : "s"));
+        }
+    }
+
+    QVector<OcrWord> words;
+    QSize ocrSize;
+    if (m_scanCache.contains(m_currentPage)) {
+        const auto& entry = m_scanCache[m_currentPage];
+        words = entry.ocr.words;
+        ocrSize = QSize(entry.ocr.imageWidth, entry.ocr.imageHeight);
     }
 
     m_previewBar->setPageState(m_currentPage + 1, std::max(1, m_pageCount));
     m_previewBar->setZoomPercent(m_zoomPercent);
-    m_canvas->setPageState(m_cachedImage, m_pageSizePts, m_pageObjects, m_edits, m_currentPage, m_zoomPercent);
-    m_canvas->setSelection(m_selectedObjIdx, m_selectedAddEditIdx);
+    m_canvas->setPageState(m_cachedImage, m_pageSizePts, m_pageObjects, m_pagePaths,
+                           words, ocrSize, m_edits, m_currentPage, m_zoomPercent, m_mode);
+    m_canvas->setSelection(m_selectedObjIdx, m_selectedPathIdx, m_selectedScanWordIdx, m_selectedAddEditIdx);
 }
 
 void EditTextWidget::pushUndoSnapshot() {
@@ -945,6 +1630,8 @@ void EditTextWidget::undo() {
     m_undoBtn->setEnabled(!m_undoStack.isEmpty());
     m_redoBtn->setEnabled(!m_redoStack.isEmpty());
     m_selectedObjIdx = -1;
+    m_selectedPathIdx = -1;
+    m_selectedScanWordIdx = -1;
     m_selectedAddEditIdx = -1;
     syncEditorFromSelection();
     loadCurrentPage(false);
@@ -964,27 +1651,81 @@ void EditTextWidget::redo() {
 
 void EditTextWidget::syncEditorFromSelection() {
     m_updatingEditor = true;
-    const bool hasSel = (m_selectedObjIdx >= 0) || (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size());
-    m_applyBtn->setEnabled(hasSel);
-    m_deleteBtn->setEnabled(hasSel);
+    const bool hasPath = (m_selectedPathIdx >= 0);
+    const bool hasScanWord = (m_selectedScanWordIdx >= 0 && m_scanCache.contains(m_currentPage) &&
+                              m_selectedScanWordIdx < m_scanCache[m_currentPage].ocr.words.size());
+    const bool hasAddOrScanEdit = (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size());
+    const bool hasTextObj = (m_selectedObjIdx >= 0);
+
+    const bool textControlsEnabled = !hasPath;
+    m_textEdit->setEnabled(textControlsEnabled);
+    m_fontCombo->setEnabled(textControlsEnabled);
+    m_sizeSpin->setEnabled(textControlsEnabled);
+    m_colorBtn->setEnabled(textControlsEnabled);
+    m_boldBtn->setEnabled(textControlsEnabled);
+    m_italicBtn->setEnabled(textControlsEnabled);
+    m_linkEdit->setEnabled(textControlsEnabled);
+
+    m_applyBtn->setEnabled(hasTextObj || hasScanWord || hasAddOrScanEdit);
+    m_deleteBtn->setEnabled(hasTextObj || hasPath || hasScanWord || hasAddOrScanEdit);
+    m_deleteBtn->setText(hasPath ? "Delete Shape" : (hasScanWord ? "Erase Word" : "Delete Text"));
     m_subsetNote->hide();
 
-    if (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size()) {
+    if (hasPath) {
+        const PdfPathObjectInfo* orig = nullptr;
+        for (const auto& p : m_pagePaths) {
+            if (p.objectIndex == m_selectedPathIdx) { orig = &p; break; }
+        }
+        if (orig) {
+            m_selBadge->setText(QString("%1 (#%2) · %3×%4 pt\nDrag to move or click Delete Shape.")
+                                    .arg(orig->label)
+                                    .arg(orig->objectIndex)
+                                    .arg(QString::number(orig->boundsPdf.width(), 'f', 1))
+                                    .arg(QString::number(orig->boundsPdf.height(), 'f', 1)));
+        }
+        m_textEdit->clear();
+        m_linkEdit->clear();
+    } else if (hasScanWord) {
+        const auto& cache = m_scanCache[m_currentPage];
+        const auto& w = cache.ocr.words[m_selectedScanWordIdx];
+        const QRectF pdfRect = ocrWordToPdfRect(w, cache.ocr.imageWidth, cache.ocr.imageHeight, m_pageSizePts);
+        const QRectF linePdf = findEnclosingLinePdfRect(cache, w, m_pageSizePts);
+        const ScannedRegionColors colors = PdfTextEditEngine::sampleRegionColors(cache.image, m_pageSizePts, pdfRect, linePdf);
+        const bool hasDescender = w.text.contains(QRegularExpression("[gjpqy]"));
+        const double sizeFactor = hasDescender ? 1.08 : 1.28;
+        m_selBadge->setText("Scanned word · Background, ink & font matched");
+        m_textEdit->setPlainText(w.text);
+        m_fontCombo->setCurrentText(colors.suggestedFont);
+        m_sizeSpin->setValue(std::clamp(pdfRect.height() * sizeFactor, 6.0, 96.0));
+        m_activeColor = colors.foreground;
+        m_activeBgColor = colors.background;
+        m_subsetNote->setText(QString("Matched %1 · paper %2 · ink %3")
+                                  .arg(colors.suggestedFont,
+                                       m_activeBgColor.name().toUpper(),
+                                       m_activeColor.name().toUpper()));
+        m_subsetNote->show();
+        m_linkEdit->clear();
+    } else if (hasAddOrScanEdit) {
         const auto& e = m_edits[m_selectedAddEditIdx];
-        m_selBadge->setText("Editing new text object");
+        m_selBadge->setText(e.kind == TextEditKind::ScanReplace
+                                ? "Editing scanned-text replacement"
+                                : "Editing new text object");
         m_textEdit->setPlainText(e.newText);
         m_fontCombo->setCurrentText(e.stdFont);
         m_sizeSpin->setValue(e.fontSize);
         m_activeColor = e.color;
+        if (e.kind == TextEditKind::ScanReplace) m_activeBgColor = e.bgColor;
         m_linkEdit->setText(e.linkTarget);
-    } else if (m_selectedObjIdx >= 0) {
+    } else if (hasTextObj) {
         const PdfTextObjectInfo* orig = nullptr;
         for (const auto& o : m_pageObjects) {
             if (o.objectIndex == m_selectedObjIdx) { orig = &o; break; }
         }
         const PdfTextEditOp* latest = nullptr;
         for (int i = m_edits.size() - 1; i >= 0; --i) {
-            if (m_edits[i].pageIndex == m_currentPage && m_edits[i].kind != TextEditKind::Add &&
+            if (m_edits[i].pageIndex == m_currentPage &&
+                m_edits[i].kind != TextEditKind::Add &&
+                m_edits[i].kind != TextEditKind::ScanReplace &&
                 m_edits[i].objectIndex == m_selectedObjIdx) {
                 latest = &m_edits[i];
                 break;
@@ -996,7 +1737,6 @@ void EditTextWidget::syncEditorFromSelection() {
             m_fontCombo->setCurrentText(latest ? latest->stdFont : orig->matchedStdFont);
             m_sizeSpin->setValue(latest ? latest->fontSize : orig->fontSize);
             m_activeColor = latest ? latest->color : orig->color;
-            // Always show the real detected PDF font name!
             const QString rawName = orig->fontName.isEmpty() ? "Unknown" : orig->fontName;
             if (orig->isSubsetted) {
                 m_subsetNote->setText(QString("Detected subset font: %1 → matched %2")
@@ -1006,7 +1746,6 @@ void EditTextWidget::syncEditorFromSelection() {
                                           .arg(rawName, orig->matchedStdFont));
             }
             m_subsetNote->show();
-            // Pre-fill any overlapping /Link URL or internal page jump
             if (latest && latest->hasLinkOverride) {
                 m_linkEdit->setText(latest->linkTarget);
             } else {
@@ -1023,24 +1762,23 @@ void EditTextWidget::syncEditorFromSelection() {
             }
         }
     } else {
-        m_selBadge->setText(m_pageObjects.isEmpty() && !m_inputPath.isEmpty()
-            ? "No editable vector text on this page (try OCR for scanned pages)."
-            : "Click any text on the page to edit");
+        if (m_mode == EditorMode::Shapes) {
+            m_selBadge->setText(m_pagePaths.isEmpty() && !m_inputPath.isEmpty()
+                ? "No vector lines or shapes found on this page."
+                : "Click any underline, divider, or shape to select, move, or delete it.");
+        } else if (m_mode == EditorMode::ScannedText) {
+            m_selBadge->setText("Click any highlighted scanned word to edit with matched paper background.");
+        } else {
+            m_selBadge->setText(m_pageObjects.isEmpty() && !m_inputPath.isEmpty()
+                ? "No editable vector text on this page. Switch to Scanned Text to edit printed pages."
+                : "Click any text on the page to edit");
+        }
         m_textEdit->clear();
         m_linkEdit->clear();
     }
 
-    m_colorBtn->setText("  " + m_activeColor.name().toUpper());
-    {
-        QPixmap dot(14, 14);
-        dot.fill(Qt::transparent);
-        QPainter dp(&dot);
-        dp.setRenderHint(QPainter::Antialiasing, true);
-        dp.setPen(QPen(QColor(255, 255, 255, 110), 1.0));
-        dp.setBrush(m_activeColor);
-        dp.drawEllipse(1, 1, 12, 12);
-        m_colorBtn->setIcon(QIcon(dot));
-    }
+    updateColorSwatchButton(m_colorBtn, m_activeColor);
+    updateColorSwatchButton(m_bgColorBtn, m_activeBgColor);
     const QString cf = m_fontCombo->currentText();
     m_boldBtn->setChecked(cf.contains("Bold"));
     m_italicBtn->setChecked(cf.contains("Italic") || cf.contains("Oblique"));
@@ -1051,6 +1789,34 @@ void EditTextWidget::applyCurrentEditorChange() {
     if (m_updatingEditor) return;
     const QString txt = m_textEdit->toPlainText();
 
+    if (m_selectedScanWordIdx >= 0 && m_scanCache.contains(m_currentPage) &&
+        m_selectedScanWordIdx < m_scanCache[m_currentPage].ocr.words.size()) {
+        const auto& cache = m_scanCache[m_currentPage];
+        const auto& w = cache.ocr.words[m_selectedScanWordIdx];
+        const QRectF maskPdf = ocrWordToPdfRect(w, cache.ocr.imageWidth, cache.ocr.imageHeight, m_pageSizePts);
+        pushUndoSnapshot();
+        PdfTextEditOp op;
+        op.kind = TextEditKind::ScanReplace;
+        op.pageIndex = m_currentPage;
+        op.newText = txt;
+        op.stdFont = m_fontCombo->currentText();
+        op.fontSize = m_sizeSpin->value();
+        op.color = m_activeColor;
+        op.bgColor = m_activeBgColor;
+        op.maskRectPdf = maskPdf;
+        op.originX = maskPdf.left();
+        op.originY = maskPdf.top() + maskPdf.height() * 0.16;
+        op.linkTarget = m_linkEdit->text().trimmed();
+        op.hasLinkOverride = !op.linkTarget.isEmpty();
+        m_edits.append(op);
+        m_selectedScanWordIdx = -1;
+        m_selectedAddEditIdx = static_cast<int>(m_edits.size()) - 1;
+        syncEditorFromSelection();
+        loadCurrentPage(false);
+        updatePendingSummary();
+        return;
+    }
+
     if (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size()) {
         pushUndoSnapshot();
         auto& e = m_edits[m_selectedAddEditIdx];
@@ -1058,6 +1824,7 @@ void EditTextWidget::applyCurrentEditorChange() {
         e.stdFont = m_fontCombo->currentText();
         e.fontSize = m_sizeSpin->value();
         e.color = m_activeColor;
+        if (e.kind == TextEditKind::ScanReplace) e.bgColor = m_activeBgColor;
         e.linkTarget = m_linkEdit->text().trimmed();
         e.hasLinkOverride = true;
         loadCurrentPage(false);
@@ -1086,7 +1853,9 @@ void EditTextWidget::applyCurrentEditorChange() {
     op.originX = orig->originX;
     op.originY = orig->originY;
     for (int i = m_edits.size() - 1; i >= 0; --i) {
-        if (m_edits[i].pageIndex == m_currentPage && m_edits[i].kind != TextEditKind::Add &&
+        if (m_edits[i].pageIndex == m_currentPage &&
+            m_edits[i].kind != TextEditKind::Add &&
+            m_edits[i].kind != TextEditKind::ScanReplace &&
             m_edits[i].objectIndex == m_selectedObjIdx) {
             op.originX = m_edits[i].originX;
             op.originY = m_edits[i].originY;
@@ -1099,6 +1868,40 @@ void EditTextWidget::applyCurrentEditorChange() {
 }
 
 void EditTextWidget::deleteSelectedObject() {
+    if (m_selectedPathIdx >= 0) {
+        pushUndoSnapshot();
+        PdfTextEditOp op;
+        op.kind = TextEditKind::PathDelete;
+        op.pageIndex = m_currentPage;
+        op.objectIndex = m_selectedPathIdx;
+        m_edits.append(op);
+        m_selectedPathIdx = -1;
+        syncEditorFromSelection();
+        loadCurrentPage(false);
+        updatePendingSummary();
+        return;
+    }
+    if (m_selectedScanWordIdx >= 0 && m_scanCache.contains(m_currentPage) &&
+        m_selectedScanWordIdx < m_scanCache[m_currentPage].ocr.words.size()) {
+        const auto& cache = m_scanCache[m_currentPage];
+        const auto& w = cache.ocr.words[m_selectedScanWordIdx];
+        const QRectF maskPdf = ocrWordToPdfRect(w, cache.ocr.imageWidth, cache.ocr.imageHeight, m_pageSizePts);
+        pushUndoSnapshot();
+        PdfTextEditOp op;
+        op.kind = TextEditKind::ScanReplace;
+        op.pageIndex = m_currentPage;
+        op.newText.clear(); // Pure background-matched erase patch
+        op.bgColor = m_activeBgColor;
+        op.maskRectPdf = maskPdf;
+        op.originX = maskPdf.left();
+        op.originY = maskPdf.top();
+        m_edits.append(op);
+        m_selectedScanWordIdx = -1;
+        syncEditorFromSelection();
+        loadCurrentPage(false);
+        updatePendingSummary();
+        return;
+    }
     if (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size()) {
         pushUndoSnapshot();
         m_edits.removeAt(m_selectedAddEditIdx);
@@ -1133,6 +1936,8 @@ void EditTextWidget::addNewTextObject() {
     op.originY = std::max(72.0, m_pageSizePts.height() - 96.0);
     m_edits.append(op);
     m_selectedObjIdx = -1;
+    m_selectedPathIdx = -1;
+    m_selectedScanWordIdx = -1;
     m_selectedAddEditIdx = static_cast<int>(m_edits.size()) - 1;
     syncEditorFromSelection();
     loadCurrentPage(false);
@@ -1151,7 +1956,41 @@ void EditTextWidget::saveInPlace() {
 }
 
 void EditTextWidget::saveEditedPdf(bool inPlace) {
-    if (m_inputPath.isEmpty() || m_edits.isEmpty()) return;
+    if (m_inputPath.isEmpty()) return;
+
+    // Auto-apply any unapplied text edit sitting in the inspector before saving
+    if (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size()) {
+        const auto& e = m_edits[m_selectedAddEditIdx];
+        if (m_textEdit->toPlainText() != e.newText ||
+            m_fontCombo->currentText() != e.stdFont ||
+            std::abs(m_sizeSpin->value() - e.fontSize) > 0.01 ||
+            m_activeColor != e.color ||
+            (e.kind == TextEditKind::ScanReplace && m_activeBgColor != e.bgColor)) {
+            applyCurrentEditorChange();
+        }
+    } else if (m_selectedScanWordIdx >= 0 && m_scanCache.contains(m_currentPage) &&
+               m_selectedScanWordIdx < m_scanCache[m_currentPage].ocr.words.size()) {
+        applyCurrentEditorChange();
+    } else if (m_selectedObjIdx >= 0) {
+        QString curText;
+        for (const auto& o : m_pageObjects) {
+            if (o.objectIndex == m_selectedObjIdx) { curText = o.text; break; }
+        }
+        for (int i = m_edits.size() - 1; i >= 0; --i) {
+            if (m_edits[i].pageIndex == m_currentPage &&
+                m_edits[i].kind != TextEditKind::Add &&
+                m_edits[i].kind != TextEditKind::ScanReplace &&
+                m_edits[i].objectIndex == m_selectedObjIdx) {
+                if (m_edits[i].kind == TextEditKind::Replace) curText = m_edits[i].newText;
+                break;
+            }
+        }
+        if (m_textEdit->toPlainText() != curText) {
+            applyCurrentEditorChange();
+        }
+    }
+
+    if (m_edits.isEmpty()) return;
 
     const QFileInfo fi(m_displayPath.isEmpty() ? m_inputPath : m_displayPath);
     QString outPath = m_inputPath;
@@ -1161,7 +2000,7 @@ void EditTextWidget::saveEditedPdf(bool inPlace) {
         const auto reply = QMessageBox::question(
             this,
             "Save Changes In-Place",
-            QString("Save %1 text edit(s) directly into:\n%2\n\nThis will overwrite the original file.")
+            QString("Save %1 edit(s) directly into:\n%2\n\nThis will overwrite the original file.")
                 .arg(m_edits.size())
                 .arg(fi.absoluteFilePath()),
             QMessageBox::Save | QMessageBox::Cancel,
@@ -1189,7 +2028,6 @@ void EditTextWidget::saveEditedPdf(bool inPlace) {
     if (m_closeOpenFile) {
         m_closeOpenFile(outPath);
     }
-    // Release our own preview handle before replacing the file on disk
     if (overwriteOriginal) {
         closePreviewDoc();
     }
@@ -1201,15 +2039,27 @@ void EditTextWidget::saveEditedPdf(bool inPlace) {
         return;
     }
 
-    // Apply any inline link additions/updates/removals saved with text edits
     bool linksChanged = false;
     QVector<PdfLinkInfo> updatedLinks = m_allLinks;
     for (const auto& op : m_edits) {
+        // Also remove any /Link annotation sitting under deleted native text
+        if (op.kind == TextEditKind::Delete && op.pageIndex == m_currentPage) {
+            for (const auto& obj : m_pageObjects) {
+                if (obj.objectIndex == op.objectIndex) {
+                    const auto before = updatedLinks.size();
+                    updatedLinks.erase(std::remove_if(updatedLinks.begin(), updatedLinks.end(),
+                        [&](const PdfLinkInfo& l) {
+                            return l.pageIndex == op.pageIndex &&
+                                   l.rectPdf.intersects(obj.boundsPdf.adjusted(-2, -2, 2, 2));
+                        }), updatedLinks.end());
+                    if (updatedLinks.size() != before) linksChanged = true;
+                    break;
+                }
+            }
+        }
         if (!op.hasLinkOverride) continue;
-        // Estimate bounding rect for the link hitbox over the edited/new text
         const double estW = std::max(24.0, op.newText.size() * op.fontSize * 0.54);
         const QRectF targetRect(op.originX, op.originY - op.fontSize * 0.2, estW, op.fontSize * 1.2);
-        // Remove any previous overlapping link on that page
         updatedLinks.erase(std::remove_if(updatedLinks.begin(), updatedLinks.end(),
             [&](const PdfLinkInfo& l) {
                 return l.pageIndex == op.pageIndex && l.rectPdf.intersects(targetRect.adjusted(-2, -2, 2, 2));
@@ -1217,7 +2067,7 @@ void EditTextWidget::saveEditedPdf(bool inPlace) {
         linksChanged = true;
 
         const QString lt = op.linkTarget.trimmed();
-        if (!lt.isEmpty() && op.kind != TextEditKind::Delete) {
+        if (!lt.isEmpty() && op.kind != TextEditKind::Delete && op.kind != TextEditKind::PathDelete) {
             PdfLinkInfo nl;
             nl.id = QString("edit_%1").arg(updatedLinks.size() + 1);
             nl.pageIndex = op.pageIndex;
@@ -1244,7 +2094,7 @@ void EditTextWidget::saveEditedPdf(bool inPlace) {
     if (overwriteOriginal) {
         loadPdfFile(m_displayPath);
     }
-    emit notifyRequested(QString("Saved %1 native text edit(s) → %2").arg(res.value()).arg(QFileInfo(outPath).fileName()), 1);
+    emit notifyRequested(QString("Saved %1 edit(s) → %2").arg(res.value()).arg(QFileInfo(outPath).fileName()), 1);
     emit outputFileCreated(outPath, "Edited PDF Saved");
     emit openGeneratedPdfRequested(outPath);
 }
@@ -1259,19 +2109,77 @@ void EditTextWidget::dropEvent(QDropEvent* event) {
 }
 
 bool EditTextWidget::eventFilter(QObject* watched, QEvent* event) {
-    if (m_pageCount > 1 && m_centerStack->currentIndex() == 1 &&
+    if (m_centerStack->currentIndex() == 1 &&
         (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
         QWidget* fw = QApplication::focusWidget();
-        const bool typing = fw && (qobject_cast<QPlainTextEdit*>(fw) || qobject_cast<QDoubleSpinBox*>(fw));
+        const bool typing = fw && (qobject_cast<QPlainTextEdit*>(fw) ||
+                                   qobject_cast<QLineEdit*>(fw) ||
+                                   qobject_cast<QDoubleSpinBox*>(fw));
         if (!typing) {
             auto* ke = static_cast<QKeyEvent*>(event);
             const int k = ke->key();
-            if (k == Qt::Key_Left || k == Qt::Key_PageUp || k == Qt::Key_Right || k == Qt::Key_PageDown) {
+            if (k == Qt::Key_Delete) {
+                const bool hasSel = (m_selectedObjIdx >= 0 || m_selectedPathIdx >= 0 ||
+                                     m_selectedScanWordIdx >= 0 || m_selectedAddEditIdx >= 0);
+                if (hasSel) {
+                    if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
+                    deleteSelectedObject();
+                    return true;
+                }
+            }
+            // Arrow-key micro-nudge for selected line/shape or added text (Shift = 0.25 pt fine step)
+            if (m_selectedPathIdx >= 0 || m_selectedAddEditIdx >= 0) {
+                if (k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Left || k == Qt::Key_Right) {
+                    if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
+                    const double step = (ke->modifiers() & Qt::ShiftModifier) ? 0.25 : 1.0;
+                    const double dx = (k == Qt::Key_Right) ? step : ((k == Qt::Key_Left) ? -step : 0.0);
+                    const double dy = (k == Qt::Key_Up) ? step : ((k == Qt::Key_Down) ? -step : 0.0);
+                    if (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size()) {
+                        m_edits[m_selectedAddEditIdx].originX += dx;
+                        m_edits[m_selectedAddEditIdx].originY += dy;
+                    } else if (m_selectedPathIdx >= 0) {
+                        bool found = false;
+                        for (int i = m_edits.size() - 1; i >= 0; --i) {
+                            if (m_edits[i].pageIndex == m_currentPage &&
+                                m_edits[i].kind == TextEditKind::PathMove &&
+                                m_edits[i].objectIndex == m_selectedPathIdx) {
+                                m_edits[i].originX += dx;
+                                m_edits[i].originY += dy;
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found) {
+                            for (const auto& p : m_pagePaths) {
+                                if (p.objectIndex == m_selectedPathIdx) {
+                                    PdfTextEditOp op;
+                                    op.kind = TextEditKind::PathMove;
+                                    op.pageIndex = m_currentPage;
+                                    op.objectIndex = m_selectedPathIdx;
+                                    op.originX = p.boundsPdf.left() + dx;
+                                    op.originY = p.boundsPdf.top() + dy;
+                                    m_edits.append(op);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    loadCurrentPage(false);
+                    updatePendingSummary();
+                    return true;
+                }
+            }
+            if (m_pageCount > 1 &&
+                (k == Qt::Key_Left || k == Qt::Key_PageUp || k == Qt::Key_Right || k == Qt::Key_PageDown)) {
                 if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
                 const int next = (k == Qt::Key_Left || k == Qt::Key_PageUp)
                     ? std::max(0, m_currentPage - 1)
                     : std::min(m_pageCount - 1, m_currentPage + 1);
-                if (next != m_currentPage) { m_currentPage = next; loadCurrentPage(true); }
+                if (next != m_currentPage) {
+                    m_currentPage = next;
+                    loadCurrentPage(true);
+                    if (m_mode == EditorMode::ScannedText) triggerScanForCurrentPage();
+                }
                 return true;
             }
         }

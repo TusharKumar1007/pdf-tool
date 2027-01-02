@@ -590,6 +590,12 @@ void ToolsHubWidget::setCloseOpenFileFn(std::function<bool(const QString&)> fn) 
     m_metadata->setCloseOpenFileFn(std::move(fn));
 }
 
+void ToolsHubWidget::releaseFileIfOpen(const QString& path) {
+    if (m_editText) {
+        m_editText->closeFileIfOpen(path);
+    }
+}
+
 bool ToolsHubWidget::handleSaveShortcut() {
     switch (static_cast<PdfToolId>(m_stack->currentIndex())) {
     case PdfToolId::PageOrganizer: m_pageOrganizer->saveInPlace(); return true;

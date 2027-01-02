@@ -187,6 +187,306 @@ Result<QVector<PdfTextObjectInfo>> PdfTextEditEngine::readTextObjects(const QStr
     return Result<QVector<PdfTextObjectInfo>>::ok(std::move(out));
 }
 
+Result<QVector<PdfPathObjectInfo>> PdfTextEditEngine::readPathObjects(const QString& pdfPath, int pageIndex) {
+    const auto check = FileSafety::validateInputPdfPath(pdfPath);
+    if (check.isErr()) return Result<QVector<PdfPathObjectInfo>>::err(check.error());
+
+    PdfiumEngine guard;
+    const QByteArray utf8Path = pdfPath.toUtf8();
+    FPDF_DOCUMENT doc = FPDF_LoadDocument(utf8Path.constData(), nullptr);
+    if (!doc) {
+        return Result<QVector<PdfPathObjectInfo>>::err("PDF_OPEN_FAILED", "Could not open PDF for shape inspection.");
+    }
+
+    const int pageCount = FPDF_GetPageCount(doc);
+    if (pageIndex < 0 || pageIndex >= pageCount) {
+        FPDF_CloseDocument(doc);
+        return Result<QVector<PdfPathObjectInfo>>::err("INVALID_PAGE", "Page index out of range.");
+    }
+
+    FPDF_PAGE page = FPDF_LoadPage(doc, pageIndex);
+    if (!page) {
+        FPDF_CloseDocument(doc);
+        return Result<QVector<PdfPathObjectInfo>>::err("PAGE_LOAD_FAILED", "Could not load page.");
+    }
+
+    const double pageW = FPDF_GetPageWidthF(page);
+    const double pageH = FPDF_GetPageHeightF(page);
+    QVector<PdfPathObjectInfo> out;
+    const int objCount = FPDFPage_CountObjects(page);
+    for (int i = 0; i < objCount; ++i) {
+        FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+        if (!obj || FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_PATH) continue;
+
+        int fillMode = FPDF_FILLMODE_NONE;
+        FPDF_BOOL stroked = 0;
+        if (!FPDFPath_GetDrawMode(obj, &fillMode, &stroked)) continue;
+        if (fillMode == FPDF_FILLMODE_NONE && !stroked) continue;
+
+        float l = 0, b = 0, r = 0, t = 0;
+        if (!FPDFPageObj_GetBounds(obj, &l, &b, &r, &t)) continue;
+        const double w = r - l;
+        const double h = t - b;
+        if (w < 0.5 && h < 0.5) continue;
+        // Skip full-page white background rectangles
+        if (w > pageW * 0.92 && h > pageH * 0.92) continue;
+
+        PdfPathObjectInfo info;
+        info.objectIndex = i;
+        info.boundsPdf = QRectF(l, b, w, h);
+        info.hasFill = (fillMode != FPDF_FILLMODE_NONE);
+        info.hasStroke = (stroked != 0);
+
+        float sw = 0.0f;
+        if (FPDFPageObj_GetStrokeWidth(obj, &sw)) info.strokeWidth = sw;
+        unsigned int cr = 0, cg = 0, cb = 0, ca = 255;
+        if (info.hasStroke && FPDFPageObj_GetStrokeColor(obj, &cr, &cg, &cb, &ca)) {
+            info.strokeColor = QColor(static_cast<int>(cr), static_cast<int>(cg),
+                                      static_cast<int>(cb), static_cast<int>(ca));
+        }
+        if (info.hasFill && FPDFPageObj_GetFillColor(obj, &cr, &cg, &cb, &ca)) {
+            info.fillColor = QColor(static_cast<int>(cr), static_cast<int>(cg),
+                                    static_cast<int>(cb), static_cast<int>(ca));
+        }
+
+        const double effectiveH = std::max(h, info.strokeWidth);
+        const double effectiveW = std::max(w, info.strokeWidth);
+        if (w > 8.0 && effectiveH <= 6.0) {
+            info.isHorizontalLine = true;
+            info.label = "Horizontal line";
+        } else if (h > 8.0 && effectiveW <= 6.0) {
+            info.isVerticalLine = true;
+            info.label = "Vertical line";
+        } else if (info.hasFill && !info.hasStroke) {
+            info.label = "Filled shape";
+        } else {
+            info.label = "Vector shape";
+        }
+        out.append(info);
+    }
+
+    FPDF_ClosePage(page);
+    FPDF_CloseDocument(doc);
+    return Result<QVector<PdfPathObjectInfo>>::ok(std::move(out));
+}
+
+ScannedRegionColors PdfTextEditEngine::sampleRegionColors(const QImage& pageImg,
+                                                          const QSizeF& pagePts,
+                                                          const QRectF& rectPdf,
+                                                          const QRectF& fontSampleRectPdf) {
+    ScannedRegionColors result;
+    if (pageImg.isNull() || pagePts.width() <= 0 || pagePts.height() <= 0) return result;
+
+    const double sx = pageImg.width() / pagePts.width();
+    const double sy = pageImg.height() / pagePts.height();
+    const QRectF pxRectF(rectPdf.left() * sx,
+                         (pagePts.height() - rectPdf.bottom()) * sy,
+                         rectPdf.width() * sx,
+                         rectPdf.height() * sy);
+    const QRect inner = pxRectF.toAlignedRect().intersected(pageImg.rect());
+    if (inner.isEmpty()) return result;
+
+    const QImage img = (pageImg.format() == QImage::Format_RGB32 || pageImg.format() == QImage::Format_ARGB32)
+                           ? pageImg
+                           : pageImg.convertToFormat(QImage::Format_ARGB32);
+
+    auto medianChannel = [](std::vector<int>& vals, int fallback) -> int {
+        if (vals.empty()) return fallback;
+        std::nth_element(vals.begin(), vals.begin() + vals.size() / 2, vals.end());
+        return vals[vals.size() / 2];
+    };
+
+    // Sample border ring (2–5 px outside the word box) for robust median paper background color
+    std::vector<int> br, bg, bb;
+    const QRect outer = inner.adjusted(-5, -5, 5, 5).intersected(img.rect());
+    const QRect hole = inner.adjusted(-1, -1, 1, 1);
+    const int bStep = std::max(1, (outer.width() + outer.height()) / 120);
+    for (int y = outer.top(); y <= outer.bottom(); y += bStep) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        for (int x = outer.left(); x <= outer.right(); x += bStep) {
+            if (hole.contains(x, y)) continue;
+            const QRgb p = line[x];
+            br.push_back(qRed(p));
+            bg.push_back(qGreen(p));
+            bb.push_back(qBlue(p));
+        }
+    }
+    // Fallback to whole outer corners if ring was empty
+    if (br.empty()) {
+        const QPoint corners[4] = {outer.topLeft(), outer.topRight(), outer.bottomLeft(), outer.bottomRight()};
+        for (const QPoint& c : corners) {
+            const QRgb p = img.pixel(c);
+            br.push_back(qRed(p));
+            bg.push_back(qGreen(p));
+            bb.push_back(qBlue(p));
+        }
+    }
+    const int bgR = medianChannel(br, 255);
+    const int bgG = medianChannel(bg, 255);
+    const int bgB = medianChannel(bb, 255);
+    result.background = QColor(bgR, bgG, bgB);
+
+    // Sample interior pixels that contrast strongly against background for foreground ink color
+    struct InkSample {
+        int dist;
+        int r;
+        int g;
+        int b;
+    };
+    std::vector<InkSample> ink;
+    const int iStep = std::max(1, std::min(inner.width(), inner.height()) / 24);
+    for (int y = inner.top(); y <= inner.bottom(); y += iStep) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+        for (int x = inner.left(); x <= inner.right(); x += iStep) {
+            const QRgb p = line[x];
+            const int r = qRed(p), g = qGreen(p), b = qBlue(p);
+            const int d = std::abs(r - bgR) + std::abs(g - bgG) + std::abs(b - bgB);
+            if (d >= 75) {
+                ink.push_back({d, r, g, b});
+            }
+        }
+    }
+    if (!ink.empty()) {
+        std::sort(ink.begin(), ink.end(), [](const InkSample& a, const InkSample& b) {
+            return a.dist > b.dist;
+        });
+        const size_t take = std::max<size_t>(1, ink.size() / 3);
+        std::vector<int> fr, fg, fb;
+        fr.reserve(take);
+        fg.reserve(take);
+        fb.reserve(take);
+        for (size_t i = 0; i < take; ++i) {
+            fr.push_back(ink[i].r);
+            fg.push_back(ink[i].g);
+            fb.push_back(ink[i].b);
+        }
+        result.foreground = QColor(medianChannel(fr, 0), medianChannel(fg, 0), medianChannel(fb, 0));
+    } else {
+        const double bgLum = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+        result.foreground = (bgLum > 128.0) ? QColor(Qt::black) : QColor(Qt::white);
+    }
+
+    // Full-line serif vs sans-serif & weight classifier:
+    // Uses the full OCR line (when provided) for 5-10x more glyph pixels so anti-aliasing cancels out.
+    // Combines:
+    //   1. Horizontal ink-run width variance (classic serif fonts mix thin hairlines/serifs with thick stems)
+    //   2. Baseline/top flare ratio vs adjacent stem bands
+    //   3. Overall stroke density for Bold vs Regular weight
+    const QRectF fontPdf = fontSampleRectPdf.isEmpty() ? rectPdf : fontSampleRectPdf;
+    const QRectF fontPxF(fontPdf.left() * sx,
+                         (pagePts.height() - fontPdf.bottom()) * sy,
+                         fontPdf.width() * sx,
+                         fontPdf.height() * sy);
+    const QRect fBox = fontPxF.toAlignedRect().intersected(img.rect());
+    if (fBox.width() >= 12 && fBox.height() >= 10) {
+        const int h = fBox.height();
+        const int topBandEnd = fBox.top() + std::max(1, h / 6);
+        const int upperStemStart = fBox.top() + std::max(2, h / 5);
+        const int upperStemEnd = fBox.top() + (h * 2) / 5;
+        const int lowerStemStart = fBox.top() + (h * 3) / 5;
+        const int lowerStemEnd = fBox.top() + (h * 4) / 5;
+        const int botBandStart = fBox.bottom() - std::max(1, h / 6);
+
+        int topInk = 0, topTotal = 0;
+        int uStemInk = 0, uStemTotal = 0;
+        int lStemInk = 0, lStemTotal = 0;
+        int botInk = 0, botTotal = 0;
+        int allInk = 0, allTotal = 0;
+
+        // Track horizontal ink-run widths (CV = std/mean measures stroke-width contrast)
+        double runSum = 0.0;
+        double runSqSum = 0.0;
+        int runCount = 0;
+
+        // Track vertical ink-run widths on a sampled column stride
+        double vRunSum = 0.0;
+        int vRunCount = 0;
+
+        auto isInk = [&](QRgb p) {
+            const int d = std::abs(qRed(p) - bgR) + std::abs(qGreen(p) - bgG) + std::abs(qBlue(p) - bgB);
+            return d >= 80;
+        };
+
+        for (int y = fBox.top(); y <= fBox.bottom(); ++y) {
+            const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+            int curRun = 0;
+            for (int x = fBox.left(); x <= fBox.right(); ++x) {
+                const bool inkPix = isInk(line[x]);
+                if (inkPix) {
+                    ++allInk;
+                    ++curRun;
+                } else if (curRun > 0) {
+                    runSum += curRun;
+                    runSqSum += static_cast<double>(curRun) * curRun;
+                    ++runCount;
+                    curRun = 0;
+                }
+                ++allTotal;
+                if (y <= topBandEnd) { if (inkPix) ++topInk; ++topTotal; }
+                if (y >= upperStemStart && y <= upperStemEnd) { if (inkPix) ++uStemInk; ++uStemTotal; }
+                if (y >= lowerStemStart && y <= lowerStemEnd) { if (inkPix) ++lStemInk; ++lStemTotal; }
+                if (y >= botBandStart) { if (inkPix) ++botInk; ++botTotal; }
+            }
+            if (curRun > 0) {
+                runSum += curRun;
+                runSqSum += static_cast<double>(curRun) * curRun;
+                ++runCount;
+            }
+        }
+
+        const int colStep = std::max(1, fBox.width() / 90);
+        for (int x = fBox.left(); x <= fBox.right(); x += colStep) {
+            int curVRun = 0;
+            for (int y = fBox.top(); y <= fBox.bottom(); ++y) {
+                const QRgb* line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+                if (isInk(line[x])) {
+                    ++curVRun;
+                } else if (curVRun > 0) {
+                    vRunSum += curVRun;
+                    ++vRunCount;
+                    curVRun = 0;
+                }
+            }
+            if (curVRun > 0) {
+                vRunSum += curVRun;
+                ++vRunCount;
+            }
+        }
+
+        const double totalDensity = (allTotal > 0) ? static_cast<double>(allInk) / allTotal : 0.0;
+        const double topDensity = (topTotal > 0) ? static_cast<double>(topInk) / topTotal : 0.0;
+        const double uStemDensity = (uStemTotal > 0) ? static_cast<double>(uStemInk) / uStemTotal : 0.0;
+        const double lStemDensity = (lStemTotal > 0) ? static_cast<double>(lStemInk) / lStemTotal : 0.0;
+        const double botDensity = (botTotal > 0) ? static_cast<double>(botInk) / botTotal : 0.0;
+
+        double hRunMean = 0.0;
+        double hRunCV = 0.0;
+        if (runCount > 5) {
+            hRunMean = runSum / runCount;
+            const double var = std::max(0.0, (runSqSum / runCount) - (hRunMean * hRunMean));
+            hRunCV = (hRunMean > 0.1) ? (std::sqrt(var) / hRunMean) : 0.0;
+        }
+        const double vRunMean = (vRunCount > 5) ? (vRunSum / vRunCount) : hRunMean;
+        // Classic serif fonts (Times, Garamond) have thicker vertical stems relative to thin crossbars/serifs
+        const double stemContrast = (vRunMean > 0.1) ? (hRunMean / vRunMean) : 1.0;
+
+        int serifVotes = 0;
+        if (lStemDensity > 0.02 && botDensity > lStemDensity * 1.08) ++serifVotes;
+        if (uStemDensity > 0.02 && topDensity > uStemDensity * 1.08) ++serifVotes;
+        if (hRunCV > 0.62) ++serifVotes;
+        if (stemContrast < 0.78) ++serifVotes;
+
+        const bool looksBold = (totalDensity > 0.36);
+        const bool looksSerif = (serifVotes >= 2);
+        if (looksSerif) {
+            result.suggestedFont = looksBold ? "Times-Bold" : "Times-Roman";
+        } else {
+            result.suggestedFont = looksBold ? "Helvetica-Bold" : "Helvetica";
+        }
+    }
+    return result;
+}
+
 Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
                                           const QString& outputPath,
                                           const QVector<PdfTextEditOp>& edits,
@@ -194,7 +494,7 @@ Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
     const auto inCheck = FileSafety::validateInputPdfPath(inputPath);
     if (inCheck.isErr()) return Result<int>::err(inCheck.error());
     if (edits.isEmpty()) {
-        return Result<int>::err("NO_EDITS", "No text edits to save.");
+        return Result<int>::err("NO_EDITS", "No edits to save.");
     }
     const QStringList protectedSources = allowInPlace ? QStringList{} : QStringList{inputPath};
     const auto outCheck = FileSafety::validateOutputPath(outputPath, protectedSources, true);
@@ -204,7 +504,7 @@ Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
     const QByteArray utf8In = inputPath.toUtf8();
     FPDF_DOCUMENT doc = FPDF_LoadDocument(utf8In.constData(), nullptr);
     if (!doc) {
-        return Result<int>::err("PDF_OPEN_FAILED", "Could not open PDF for saving text edits.");
+        return Result<int>::err("PDF_OPEN_FAILED", "Could not open PDF for saving edits.");
     }
 
     const int pageCount = FPDF_GetPageCount(doc);
@@ -225,7 +525,7 @@ Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
         QMap<int, PdfTextEditOp> objOps;
         QVector<PdfTextEditOp> addOps;
         for (const auto& op : it.value()) {
-            if (op.kind == TextEditKind::Add) {
+            if (op.kind == TextEditKind::Add || op.kind == TextEditKind::ScanReplace) {
                 addOps.append(op);
             } else if (op.objectIndex >= 0) {
                 objOps[op.objectIndex] = op; // Latest edit on the same object wins
@@ -240,7 +540,33 @@ Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
             if (objIdx < 0 || objIdx >= totalObjs) continue;
             const PdfTextEditOp& op = objOps[objIdx];
             FPDF_PAGEOBJECT oldObj = FPDFPage_GetObject(page, objIdx);
-            if (!oldObj || FPDFPageObj_GetType(oldObj) != FPDF_PAGEOBJ_TEXT) continue;
+            if (!oldObj) continue;
+
+            const int objType = FPDFPageObj_GetType(oldObj);
+            if (op.kind == TextEditKind::PathDelete) {
+                if (objType == FPDF_PAGEOBJ_PATH && FPDFPage_RemoveObject(page, oldObj)) {
+                    FPDFPageObj_Destroy(oldObj);
+                    ++applied;
+                }
+                continue;
+            }
+            if (op.kind == TextEditKind::PathMove) {
+                if (objType == FPDF_PAGEOBJ_PATH) {
+                    float l = 0, b = 0, r = 0, t = 0;
+                    FS_MATRIX mat{};
+                    if (FPDFPageObj_GetBounds(oldObj, &l, &b, &r, &t) && FPDFPageObj_GetMatrix(oldObj, &mat)) {
+                        const double dx = op.originX - l;
+                        const double dy = op.originY - b;
+                        mat.e = static_cast<float>(mat.e + dx);
+                        mat.f = static_cast<float>(mat.f + dy);
+                        FPDFPageObj_SetMatrix(oldObj, &mat);
+                        ++applied;
+                    }
+                }
+                continue;
+            }
+
+            if (objType != FPDF_PAGEOBJ_TEXT) continue;
 
             if (op.kind == TextEditKind::Move) {
                 // Keep the original embedded font, kerning, glyphs, and color 100% untouched!
@@ -264,6 +590,47 @@ Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
             }
         }
 
+        // Insert ScanReplace background cover masks directly above the last image object
+        // on scanned/image PDFs. On pure vector PDFs (no images), insert tightly right
+        // before the new text so the replaced word is cleanly covered without bleeding.
+        bool hasImages = false;
+        size_t maskInsertIdx = 0;
+        const int curCount = FPDFPage_CountObjects(page);
+        for (int i = 0; i < curCount; ++i) {
+            FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+            if (obj && FPDFPageObj_GetType(obj) == FPDF_PAGEOBJ_IMAGE) {
+                hasImages = true;
+                maskInsertIdx = static_cast<size_t>(i + 1);
+            }
+        }
+        for (const auto& op : addOps) {
+            if (op.kind != TextEditKind::ScanReplace) continue;
+            const double pad = hasImages ? 0.75 : 0.25;
+            const QRectF mr = op.maskRectPdf.adjusted(-pad, -pad, pad, pad);
+            if (mr.width() <= 0.1 || mr.height() <= 0.1) continue;
+            FPDF_PAGEOBJECT rect = FPDFPageObj_CreateNewRect(
+                static_cast<float>(mr.left()),
+                static_cast<float>(mr.top()), // QRectF::top() stores PDF bottom Y
+                static_cast<float>(mr.width()),
+                static_cast<float>(mr.height()));
+            if (rect) {
+                FPDFPageObj_SetFillColor(rect,
+                                         static_cast<unsigned int>(op.bgColor.red()),
+                                         static_cast<unsigned int>(op.bgColor.green()),
+                                         static_cast<unsigned int>(op.bgColor.blue()),
+                                         255u);
+                FPDFPath_SetDrawMode(rect, FPDF_FILLMODE_WINDING, 0);
+                if (hasImages && FPDFPage_InsertObjectAtIndex(page, rect, maskInsertIdx)) {
+                    ++maskInsertIdx;
+                } else {
+                    FPDFPage_InsertObject(page, rect);
+                }
+                if (op.newText.isEmpty()) {
+                    ++applied;
+                }
+            }
+        }
+
         // Insert new/replacement native vector text objects
         for (const auto& op : addOps) {
             if (op.newText.isEmpty()) continue;
@@ -284,7 +651,7 @@ Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
                                 static_cast<float>(op.originY)};
             FPDFPageObj_SetMatrix(newObj, &mat);
             FPDFPage_InsertObject(page, newObj);
-            if (op.kind == TextEditKind::Add) {
+            if (op.kind == TextEditKind::Add || op.kind == TextEditKind::ScanReplace) {
                 ++applied;
             }
         }

@@ -4,6 +4,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QUuid>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace pdfstudio {
 
@@ -76,6 +79,22 @@ Result<void> FileSafety::atomicReplace(const QString& tempPath, const QString& f
     if (!QFile::exists(tempPath)) {
         return Result<void>::err("TEMP_MISSING", "Temporary output file is missing.");
     }
+#ifdef _WIN32
+    const std::wstring srcW = QDir::toNativeSeparators(tempPath).toStdWString();
+    const std::wstring dstW = QDir::toNativeSeparators(finalPath).toStdWString();
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (::MoveFileExW(srcW.c_str(), dstW.c_str(),
+                          MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            return Result<void>::ok();
+        }
+        ::Sleep(30);
+    }
+    QFile::remove(tempPath);
+    return Result<void>::err(
+        "REMOVE_FAILED",
+        QString("Could not replace existing file (it may be open in PDF Reader or another app): %1")
+            .arg(QFileInfo(finalPath).fileName()));
+#else
     if (QFile::exists(finalPath)) {
         if (!QFile::remove(finalPath)) {
             QFile::remove(tempPath); // Never leak orphaned .tmp files
@@ -92,6 +111,7 @@ Result<void> FileSafety::atomicReplace(const QString& tempPath, const QString& f
             QString("Could not finalize output file: %1").arg(QFileInfo(finalPath).fileName()));
     }
     return Result<void>::ok();
+#endif
 }
 
 } // namespace pdfstudio

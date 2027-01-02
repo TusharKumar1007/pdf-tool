@@ -207,6 +207,7 @@ bool ReaderWidget::focusIfAlreadyOpen(const QString& filePath) {
 void ReaderWidget::addDocumentTab(const DocumentInfo& info) {
     auto* tab = new DocumentTabWidget(info, m_docManager, m_searchService, m_settings, this);
     tab->setSidebarVisibleState(m_sidebarVisible);
+    tab->setReleaseExternalHandlesFn(m_releaseExternalHandles);
     connect(tab, &DocumentTabWidget::sidebarToggleRequested,
             this, &ReaderWidget::sidebarToggleRequested);
     connect(tab, &DocumentTabWidget::openInToolRequested,
@@ -215,6 +216,10 @@ void ReaderWidget::addDocumentTab(const DocumentInfo& info) {
             this, &ReaderWidget::notifyRequested);
     connect(tab, &DocumentTabWidget::fileExported,
             this, &ReaderWidget::fileExported);
+    connect(tab, &DocumentTabWidget::reloadTabRequested, this, [this](const QString& path) {
+        closeFileIfOpen(path);
+        m_docManager->openDocumentAsync(path);
+    }, Qt::QueuedConnection);
     const QString label = QFileInfo(info.filePath).fileName();
     const int idx = m_tabs->addTab(tab, label);
     m_tabs->setTabToolTip(idx, info.filePath);

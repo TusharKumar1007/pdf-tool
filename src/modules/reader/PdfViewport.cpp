@@ -4,6 +4,9 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QEasingCurve>
+#include <QGraphicsOpacityEffect>
+#include <QPropertyAnimation>
 #include <QColorDialog>
 #include <QDesktopServices>
 #include <QDialog>
@@ -1032,6 +1035,66 @@ bool PdfViewport::copySelectedText() {
     }
     if (QClipboard* cb = QApplication::clipboard()) {
         cb->setText(m_activeSelection.text);
+
+        // Sleek floating bottom-center toast pill with checkmark (never shifts layout)
+        auto* pill = new QFrame(this);
+        pill->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        pill->setAttribute(Qt::WA_DeleteOnClose, true);
+        pill->setStyleSheet(
+            "QFrame { background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(16, 185, 129, 0.55);"
+            "  border-radius: 18px; }"
+            "QLabel { color: #F8FAFC; font-size: 12.5px; font-weight: 600; background: transparent; border: none; }");
+        auto* lay = new QHBoxLayout(pill);
+        lay->setContentsMargins(14, 8, 16, 8);
+        lay->setSpacing(8);
+        auto* dot = new QLabel("✓", pill);
+        dot->setFixedSize(20, 20);
+        dot->setAlignment(Qt::AlignCenter);
+        dot->setStyleSheet(
+            "background: #10B981; color: #FFFFFF; border-radius: 10px; font-size: 12px; font-weight: 700;");
+        auto* txt = new QLabel("Copied text", pill);
+        lay->addWidget(dot);
+        lay->addWidget(txt);
+        pill->adjustSize();
+
+        const int x = (width() - pill->width()) / 2;
+        const int endY = height() - pill->height() - 28;
+        const int startY = endY + 26;
+        pill->move(x, startY);
+
+        auto* eff = new QGraphicsOpacityEffect(pill);
+        eff->setOpacity(0.0);
+        pill->setGraphicsEffect(eff);
+        pill->show();
+        pill->raise();
+
+        auto* slideIn = new QPropertyAnimation(pill, "pos", pill);
+        slideIn->setDuration(190);
+        slideIn->setStartValue(QPoint(x, startY));
+        slideIn->setEndValue(QPoint(x, endY));
+        slideIn->setEasingCurve(QEasingCurve::OutCubic);
+        slideIn->start(QAbstractAnimation::DeleteWhenStopped);
+
+        auto* fadeIn = new QPropertyAnimation(eff, "opacity", pill);
+        fadeIn->setDuration(170);
+        fadeIn->setStartValue(0.0);
+        fadeIn->setEndValue(1.0);
+        fadeIn->start(QAbstractAnimation::DeleteWhenStopped);
+
+        QTimer::singleShot(1700, pill, [pill, eff, x, endY] {
+            auto* fadeOut = new QPropertyAnimation(eff, "opacity", pill);
+            fadeOut->setDuration(240);
+            fadeOut->setStartValue(1.0);
+            fadeOut->setEndValue(0.0);
+            auto* slideOut = new QPropertyAnimation(pill, "pos", pill);
+            slideOut->setDuration(240);
+            slideOut->setStartValue(QPoint(x, endY));
+            slideOut->setEndValue(QPoint(x, endY + 18));
+            slideOut->setEasingCurve(QEasingCurve::InCubic);
+            connect(fadeOut, &QPropertyAnimation::finished, pill, &QWidget::close);
+            fadeOut->start(QAbstractAnimation::DeleteWhenStopped);
+            slideOut->start(QAbstractAnimation::DeleteWhenStopped);
+        });
         return true;
     }
     return false;

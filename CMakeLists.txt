@@ -249,6 +249,7 @@ if(PDFSTUDIO_BUILD_TESTS AND EXISTS "${PDFAPP_DEPS_DIR}/googletest/CMakeLists.tx
         tests/unit/test_stage5_forms.cpp
         tests/unit/test_stage5_ocr.cpp
         tests/unit/test_stage7_text_edit.cpp
+        tests/unit/test_stage8_editor.cpp
     )
     target_link_libraries(PdfStudioTests PRIVATE
         pdfstudio_core
