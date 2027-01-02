@@ -56,10 +56,11 @@ Every stage must be built, tested, benchmarked, documented, and **explicitly app
 - [x] Form filling & digital signatures / signature images (adaptive background removal, strength slider, page range scopes, on-box rotate handle)
 - [x] Honest distinction between overlay editing and native existing-text editing
 
-## Stage 7 — Native Existing-Text Editing
-- Edit existing PDF text in-place (replace/delete words & lines cleanly)
-- Practical two-tier offline engine using PDFium + QPDF: matched-background redaction + styled replacement, plus content-stream text object editing (`BT ... ET` / `FPDFPageObj_Text*`)
-- Honest handling of subsetted custom fonts and multi-line paragraph reflow limitations
+## Stage 7 — Native Existing-Text Editing *(Complete — v2.6.0)*
+- [x] Edit existing PDF text in-place (replace/delete/add real vector text objects using PDFium's `FPDFPage_RemoveObject` / `FPDFPageObj_NewTextObj` / `FPDF_SaveAsCopy`)
+- [x] Move-only edits (`TextEditKind::Move`) translate the existing matrix without altering original embedded fonts, kerning, or colors
+- [x] Detected font-family matching, accurate font-size detection, live Bold/Italic & color chip, smart alignment snap guides, inline link editing, Save In-Place (`Ctrl+S`), and Undo/Redo
+- [x] Honest handling of subsetted custom fonts and scanned image PDFs
 
 ## Stage 8 — Advanced Productivity (Future)
 - Document comparison, advanced compression, batch workflows, accessibility checks

@@ -116,7 +116,11 @@ protected:
 
     void mousePressEvent(QMouseEvent* event) override {
         if (event->button() != Qt::LeftButton) return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         const QPointF pdfPt = screenToPdf(event->position());
+#else
+        const QPointF pdfPt = screenToPdf(event->localPos());
+#endif
 
         const int hitAdd = hitAddEdit(pdfPt);
         if (hitAdd >= 0) {
@@ -152,7 +156,11 @@ protected:
     }
 
     void mouseMoveEvent(QMouseEvent* event) override {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
         const QPointF pdfPt = screenToPdf(event->position());
+#else
+        const QPointF pdfPt = screenToPdf(event->localPos());
+#endif
         if (m_dragging) {
             const QPointF delta = pdfPt - m_dragStartPdf;
             if (delta.manhattanLength() > 1.5 && onMoved) {

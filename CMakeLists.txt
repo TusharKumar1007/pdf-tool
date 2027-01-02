@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(PdfStudio
-    VERSION 2.5.0
+    VERSION 2.6.0
     DESCRIPTION "Modern, high-performance offline-first PDF desktop application"
     LANGUAGES CXX
 )
