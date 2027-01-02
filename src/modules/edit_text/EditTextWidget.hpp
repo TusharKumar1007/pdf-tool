@@ -41,6 +41,15 @@ struct CachedScanPage {
     qint64 bytesEstimate = 0;
 };
 
+struct PendingBlockScanWord {
+    QString text;
+    QRectF maskRectPdf;
+    ScannedRegionColors colors;
+    double fontSize = 12.0;
+    double originX = 0.0;
+    double originY = 0.0;
+};
+
 class EditTextWidget : public QWidget {
     Q_OBJECT
 public:
@@ -145,6 +154,11 @@ private:
     QVector<int> m_blockObjIndices;
     QVector<int> m_blockPathIndices;
     QVector<int> m_blockEditIndices;
+    QVector<PendingBlockScanWord> m_blockScanWords;
+    QFutureWatcher<Result<QVector<PendingBlockScanWord>>>* m_blockOcrWatcher = nullptr;
+    uint64_t m_blockOcrToken = 0;
+    QRectF m_pendingBlockBaseBox;
+    int m_pendingBlockBaseCount = 0;
 
     QPushButton* m_modeTextBtn = nullptr;
     QPushButton* m_modeShapesBtn = nullptr;

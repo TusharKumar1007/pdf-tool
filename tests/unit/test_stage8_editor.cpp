@@ -153,3 +153,78 @@ TEST(Stage8Editor, ScanReplaceCoversOriginalAndAddsVectorText) {
     }
     EXPECT_TRUE(foundMask);
 }
+
+TEST(Stage8Editor, ReEditingScannedPageRemovesStaleVectorTextUnderMask) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString scanImgPath = dir.filePath("bg.png");
+    QImage bg(612, 792, QImage::Format_RGB32);
+    bg.fill(QColor("#A0A4A8"));
+    ASSERT_TRUE(bg.save(scanImgPath));
+
+    const QString basePdf = dir.filePath("scanned_base.pdf");
+    {
+        QPDF pdf;
+        pdf.emptyPDF();
+        auto page = QPDFObjectHandle::newDictionary();
+        page.replaceKey("/Type", QPDFObjectHandle::newName("/Page"));
+        page.replaceKey("/MediaBox", QPDFObjectHandle::parse("[0 0 612 792]"));
+        auto xobjs = QPDFObjectHandle::newDictionary();
+        QByteArray rawRgb;
+        rawRgb.reserve(612 * 792 * 3);
+        for (int y = 0; y < 792; ++y) {
+            for (int x = 0; x < 612; ++x) {
+                rawRgb.append(static_cast<char>(static_cast<unsigned char>(0xA0)));
+                rawRgb.append(static_cast<char>(static_cast<unsigned char>(0xA4)));
+                rawRgb.append(static_cast<char>(static_cast<unsigned char>(0xA8)));
+            }
+        }
+        auto imgStream = QPDFObjectHandle::newStream(&pdf, std::string(rawRgb.constData(), rawRgb.size()));
+        auto imgDict = imgStream.getDict();
+        imgDict.replaceKey("/Type", QPDFObjectHandle::newName("/XObject"));
+        imgDict.replaceKey("/Subtype", QPDFObjectHandle::newName("/Image"));
+        imgDict.replaceKey("/Width", QPDFObjectHandle::newInteger(612));
+        imgDict.replaceKey("/Height", QPDFObjectHandle::newInteger(792));
+        imgDict.replaceKey("/ColorSpace", QPDFObjectHandle::newName("/DeviceRGB"));
+        imgDict.replaceKey("/BitsPerComponent", QPDFObjectHandle::newInteger(8));
+        xobjs.replaceKey("/Im0", pdf.makeIndirectObject(imgStream));
+
+        auto res = QPDFObjectHandle::newDictionary();
+        res.replaceKey("/XObject", xobjs);
+        auto content = QPDFObjectHandle::newStream(&pdf, "q 612 0 0 792 0 0 cm /Im0 Do Q\n");
+        page.replaceKey("/Resources", res);
+        page.replaceKey("/Contents", pdf.makeIndirectObject(content));
+        QPDFPageDocumentHelper(pdf).addPage(pdf.makeIndirectObject(page), true);
+        QPDFWriter writer(pdf, basePdf.toUtf8().constData());
+        writer.write();
+    }
+
+    // First ScanReplace: blue "TUSHAR"
+    const QString pass1 = dir.filePath("pass1.pdf");
+    PdfTextEditOp op1;
+    op1.kind = TextEditKind::ScanReplace;
+    op1.pageIndex = 0;
+    op1.newText = "TUSHAR";
+    op1.stdFont = "Helvetica-Bold";
+    op1.fontSize = 18.0;
+    op1.color = QColor("#0000FF");
+    op1.bgColor = QColor("#A0A4A8");
+    op1.maskRectPdf = QRectF(72.0, 620.0, 82.0, 20.0);
+    op1.originX = 72.0;
+    op1.originY = 623.0;
+    ASSERT_TRUE(PdfTextEditEngine::applyEdits(basePdf, pass1, {op1}, false).isOk());
+
+    // Second ScanReplace on the SAME spot: dark purple "TUSHAR"
+    const QString pass2 = dir.filePath("pass2.pdf");
+    PdfTextEditOp op2 = op1;
+    op2.color = QColor("#2D1B4E");
+    ASSERT_TRUE(PdfTextEditEngine::applyEdits(pass1, pass2, {op2}, false).isOk());
+
+    // Only ONE visible text object ("TUSHAR" in dark purple) should remain — zero stale blue text underneath!
+    auto objs = PdfTextEditEngine::readTextObjects(pass2, 0);
+    ASSERT_TRUE(objs.isOk());
+    ASSERT_EQ(objs.value().size(), 1);
+    EXPECT_EQ(objs.value()[0].text.trimmed(), "TUSHAR");
+    EXPECT_NEAR(objs.value()[0].color.red(), 0x2D, 3);
+    EXPECT_NEAR(objs.value()[0].color.blue(), 0x4E, 3);
+}

@@ -303,10 +303,11 @@ protected:
         }
 
         if (m_mode == EditorMode::ScannedText) {
-            // If this spot already has a pending native Text Replace/Move edit, select that edit
-            // so the inspector shows the updated text instead of the stale OCR word underneath.
+            // If this spot already has a visible native text object (including a previously saved
+            // ScanReplace replacement), select that object directly so editing its color/text
+            // replaces it cleanly with zero double-layer overlap.
             const int hitEditedObj = hitObject(pdfPt);
-            if (hitEditedObj >= 0 && findObjEdit(hitEditedObj) != nullptr) {
+            if (hitEditedObj >= 0) {
                 m_selObjIdx = hitEditedObj;
                 m_selPathIdx = -1;
                 m_selScanWordIdx = -1;
@@ -877,6 +878,34 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
         }
     });
 
+    m_blockOcrWatcher = new QFutureWatcher<Result<QVector<PendingBlockScanWord>>>(this);
+    connect(m_blockOcrWatcher, &QFutureWatcher<Result<QVector<PendingBlockScanWord>>>::finished, this, [this] {
+        const auto res = m_blockOcrWatcher->result();
+        const uint64_t tok = m_blockOcrWatcher->property("tok").toULongLong();
+        if (tok != m_blockOcrToken || m_mode != EditorMode::BlockSelect || m_inputPath.isEmpty()) return;
+
+        if (res.isErr() || res.value().isEmpty()) {
+            if (m_pendingBlockBaseCount == 0) {
+                m_scanStatusLbl->setText("No text detected in selected box");
+                m_selBadge->setText("No editable or scanned text found in that region.");
+            }
+            return;
+        }
+        m_blockScanWords = res.value();
+        QRectF groupBounds = m_pendingBlockBaseBox;
+        for (const auto& bw : m_blockScanWords) {
+            groupBounds = groupBounds.isEmpty() ? bw.maskRectPdf : groupBounds.united(bw.maskRectPdf);
+        }
+        const int total = m_pendingBlockBaseCount + static_cast<int>(m_blockScanWords.size());
+        m_pendingBlockBaseBox = groupBounds;
+        m_pendingBlockBaseCount = total;
+        m_canvas->setBlockBox(groupBounds, total);
+        m_scanStatusLbl->setText(QString("%1 item%2 selected — drag or use Arrow keys")
+                                     .arg(total).arg(total == 1 ? "" : "s"));
+        m_selBadge->setText(QString("Block selection: %1 item%2\nDrag the box or use Arrow keys (Shift = fine 0.25 pt nudge).")
+                                .arg(total).arg(total == 1 ? "" : "s"));
+    });
+
     if (m_settings) {
         connect(m_settings, &SettingsService::editorCacheLimitChanged, this, [this](int) {
             evictScanCacheToBudget();
@@ -1221,9 +1250,11 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
 
     // Wire Block Select snipping marquee & group drag
     m_canvas->onBlockMarqueeFinished = [this](const QRectF& marqueePdf) {
+        ++m_blockOcrToken;
         m_blockObjIndices.clear();
         m_blockPathIndices.clear();
         m_blockEditIndices.clear();
+        m_blockScanWords.clear();
         QRectF groupBounds;
 
         for (const auto& o : m_pageObjects) {
@@ -1271,8 +1302,110 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
             }
         }
 
-        const int total = static_cast<int>(m_blockObjIndices.size() + m_blockPathIndices.size() + m_blockEditIndices.size());
+        // Helper: check if a scanned word overlaps an already-selected native text or existing ScanReplace
+        auto isWordCoveredByExisting = [&](const QRectF& wr) {
+            for (int objIdx : m_blockObjIndices) {
+                for (const auto& o : m_pageObjects) {
+                    if (o.objectIndex == objIdx && o.boundsPdf.intersects(wr)) return true;
+                }
+            }
+            for (const auto& ed : m_edits) {
+                if (ed.pageIndex == m_currentPage && ed.kind == TextEditKind::ScanReplace &&
+                    !ed.maskRectPdf.isEmpty() && ed.maskRectPdf.intersects(wr)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // If this page is already OCR-cached, capture matching unscanned OCR words immediately
+        if (m_scanCache.contains(m_currentPage)) {
+            const auto& cache = m_scanCache[m_currentPage];
+            for (const auto& w : cache.ocr.words) {
+                const QRectF wr = ocrWordToPdfRect(w, cache.ocr.imageWidth, cache.ocr.imageHeight, m_pageSizePts);
+                if (wr.isEmpty() || !marqueePdf.intersects(wr) || isWordCoveredByExisting(wr)) continue;
+                const QRectF linePdf = findEnclosingLinePdfRect(cache, w, m_pageSizePts);
+                PendingBlockScanWord bw;
+                bw.text = w.text;
+                bw.maskRectPdf = wr;
+                bw.colors = PdfTextEditEngine::sampleRegionColors(cache.image, m_pageSizePts, wr, linePdf);
+                const bool hasDesc = w.text.contains(QRegularExpression("[gjpqy]"));
+                bw.fontSize = std::clamp(wr.height() * (hasDesc ? 1.08 : 1.28), 6.0, 96.0);
+                bw.originX = wr.left();
+                bw.originY = wr.top() + wr.height() * 0.16;
+                m_blockScanWords.append(bw);
+                groupBounds = groupBounds.isEmpty() ? wr : groupBounds.united(wr);
+            }
+        }
+
+        const int total = static_cast<int>(m_blockObjIndices.size() + m_blockPathIndices.size() +
+                                           m_blockEditIndices.size() + m_blockScanWords.size());
+        m_pendingBlockBaseBox = groupBounds;
+        m_pendingBlockBaseCount = total;
         m_canvas->setBlockBox(groupBounds, total);
+
+        // If no native text or cached OCR words were inside the marquee, run fast region-only OCR
+        // on just the snipped rectangle so unscanned text becomes immediately movable as a block!
+        if (m_blockObjIndices.isEmpty() && m_blockScanWords.isEmpty() &&
+            !m_scanCache.contains(m_currentPage) && OcrEngine::isAvailable() &&
+            !m_cachedImage.isNull() && m_pageSizePts.width() > 0 && m_pageSizePts.height() > 0) {
+            const double sx = m_cachedImage.width() / m_pageSizePts.width();
+            const double sy = m_cachedImage.height() / m_pageSizePts.height();
+            const QRect cropPx = QRectF(marqueePdf.left() * sx,
+                                        (m_pageSizePts.height() - marqueePdf.bottom()) * sy,
+                                        marqueePdf.width() * sx,
+                                        marqueePdf.height() * sy)
+                                     .toAlignedRect()
+                                     .intersected(m_cachedImage.rect());
+            if (cropPx.width() >= 12 && cropPx.height() >= 8) {
+                QImage crop = m_cachedImage.copy(cropPx);
+                const bool upscaled = (crop.height() < 120);
+                if (upscaled) {
+                    crop = crop.scaled(crop.width() * 2, crop.height() * 2,
+                                       Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                }
+                const double scaleBackX = static_cast<double>(cropPx.width()) / std::max(1, crop.width());
+                const double scaleBackY = static_cast<double>(cropPx.height()) / std::max(1, crop.height());
+                const QImage pageSnapshot = m_cachedImage;
+                const QSizeF pagePts = m_pageSizePts;
+                const uint64_t tok = m_blockOcrToken;
+
+                m_scanStatusLbl->setText("Detecting unscanned text in selection…");
+                m_blockOcrWatcher->setProperty("tok", QVariant::fromValue<qulonglong>(tok));
+                m_blockOcrWatcher->setFuture(QtConcurrent::run(
+                    [crop, pageSnapshot, pagePts, cropPx, sx, sy, scaleBackX, scaleBackY]()
+                        -> Result<QVector<PendingBlockScanWord>> {
+                        auto ocrR = OcrEngine::recognizeImage(crop);
+                        if (ocrR.isErr()) return Result<QVector<PendingBlockScanWord>>::err(ocrR.error());
+                        QVector<PendingBlockScanWord> out;
+                        for (const auto& w : ocrR.value().words) {
+                            const double pxL = cropPx.left() + w.rectPx.left() * scaleBackX;
+                            const double pxT = cropPx.top() + w.rectPx.top() * scaleBackY;
+                            const double pxW = w.rectPx.width() * scaleBackX;
+                            const double pxH = w.rectPx.height() * scaleBackY;
+                            const double pdfL = pxL / sx;
+                            const double pdfW = pxW / sx;
+                            const double pdfH = pxH / sy;
+                            const double pdfBottom = pagePts.height() - ((pxT + pxH) / sy);
+                            const QRectF wr(pdfL, pdfBottom, pdfW, pdfH);
+                            if (wr.width() < 0.5 || wr.height() < 0.5) continue;
+
+                            PendingBlockScanWord bw;
+                            bw.text = w.text;
+                            bw.maskRectPdf = wr;
+                            bw.colors = PdfTextEditEngine::sampleRegionColors(pageSnapshot, pagePts, wr);
+                            const bool hasDesc = w.text.contains(QRegularExpression("[gjpqy]"));
+                            bw.fontSize = std::clamp(wr.height() * (hasDesc ? 1.08 : 1.28), 6.0, 96.0);
+                            bw.originX = wr.left();
+                            bw.originY = wr.top() + wr.height() * 0.16;
+                            out.append(bw);
+                        }
+                        return Result<QVector<PendingBlockScanWord>>::ok(std::move(out));
+                    }));
+                return;
+            }
+        }
+
         m_scanStatusLbl->setText(total > 0
             ? QString("%1 item%2 selected — drag or use Arrow keys").arg(total).arg(total == 1 ? "" : "s")
             : "Draw a box around text/lines to move together");
@@ -1498,11 +1631,34 @@ void EditTextWidget::closePreviewDoc() {
     m_scanCacheOrder.clear();
     m_scanCacheBytes = 0;
     m_scanningPageIdx = -1;
+    ++m_blockOcrToken;
+    m_blockScanWords.clear();
 }
 
 void EditTextWidget::moveBlockBy(double dx, double dy, bool pushUndo) {
-    if (m_blockObjIndices.isEmpty() && m_blockPathIndices.isEmpty() && m_blockEditIndices.isEmpty()) return;
+    if (m_blockObjIndices.isEmpty() && m_blockPathIndices.isEmpty() &&
+        m_blockEditIndices.isEmpty() && m_blockScanWords.isEmpty()) return;
     if (pushUndo) pushUndoSnapshot();
+
+    // Promote any newly OCR-detected unscanned words in the block into ScanReplace edits on first move!
+    if (!m_blockScanWords.isEmpty()) {
+        for (const auto& bw : m_blockScanWords) {
+            PdfTextEditOp op;
+            op.kind = TextEditKind::ScanReplace;
+            op.pageIndex = m_currentPage;
+            op.newText = bw.text;
+            op.stdFont = bw.colors.suggestedFont;
+            op.fontSize = bw.fontSize;
+            op.color = bw.colors.foreground;
+            op.bgColor = bw.colors.background;
+            op.maskRectPdf = bw.maskRectPdf;
+            op.originX = bw.originX;
+            op.originY = bw.originY;
+            m_edits.append(op);
+            m_blockEditIndices.append(static_cast<int>(m_edits.size()) - 1);
+        }
+        m_blockScanWords.clear();
+    }
 
     for (int idx : m_blockEditIndices) {
         if (idx >= 0 && idx < m_edits.size()) {
@@ -1583,6 +1739,8 @@ void EditTextWidget::setEditorMode(EditorMode mode) {
     m_blockObjIndices.clear();
     m_blockPathIndices.clear();
     m_blockEditIndices.clear();
+    m_blockScanWords.clear();
+    ++m_blockOcrToken;
     if (m_canvas) m_canvas->setBlockBox(QRectF(), 0);
     m_bgColorRow->setVisible(mode == EditorMode::ScannedText);
     m_scanActionBtn->setVisible(mode == EditorMode::ScannedText && !m_inputPath.isEmpty());
@@ -1895,6 +2053,11 @@ void EditTextWidget::undo() {
     m_selectedPathIdx = -1;
     m_selectedScanWordIdx = -1;
     m_selectedAddEditIdx = -1;
+    m_blockObjIndices.clear();
+    m_blockPathIndices.clear();
+    m_blockEditIndices.clear();
+    m_blockScanWords.clear();
+    if (m_canvas) m_canvas->setBlockBox(QRectF(), 0);
     syncEditorFromSelection();
     loadCurrentPage(false);
     updatePendingSummary();
@@ -1906,6 +2069,11 @@ void EditTextWidget::redo() {
     m_edits = m_redoStack.takeLast();
     m_undoBtn->setEnabled(!m_undoStack.isEmpty());
     m_redoBtn->setEnabled(!m_redoStack.isEmpty());
+    m_blockObjIndices.clear();
+    m_blockPathIndices.clear();
+    m_blockEditIndices.clear();
+    m_blockScanWords.clear();
+    if (m_canvas) m_canvas->setBlockBox(QRectF(), 0);
     syncEditorFromSelection();
     loadCurrentPage(false);
     updatePendingSummary();
@@ -2412,7 +2580,8 @@ bool EditTextWidget::eventFilter(QObject* watched, QEvent* event) {
             // Arrow-key micro-nudge for Block Select, native text, lines/shapes, or added/scanned text
             // (Arrow = 1.0 pt, Shift + Arrow = 0.25 pt fine precision step)
             const bool hasBlock = (m_mode == EditorMode::BlockSelect &&
-                                   (!m_blockObjIndices.isEmpty() || !m_blockPathIndices.isEmpty() || !m_blockEditIndices.isEmpty()));
+                                   (!m_blockObjIndices.isEmpty() || !m_blockPathIndices.isEmpty() ||
+                                    !m_blockEditIndices.isEmpty() || !m_blockScanWords.isEmpty()));
             if (hasBlock || m_selectedObjIdx >= 0 || m_selectedPathIdx >= 0 || m_selectedAddEditIdx >= 0) {
                 if (k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Left || k == Qt::Key_Right) {
                     if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
@@ -2421,6 +2590,8 @@ bool EditTextWidget::eventFilter(QObject* watched, QEvent* event) {
                     const double dy = (k == Qt::Key_Up) ? step : ((k == Qt::Key_Down) ? -step : 0.0);
                     if (hasBlock) {
                         moveBlockBy(dx, dy, true);
+                        m_pendingBlockBaseBox.translate(dx, dy);
+                        m_canvas->setBlockBox(m_pendingBlockBaseBox, m_pendingBlockBaseCount);
                         return true;
                     }
                     if (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size()) {

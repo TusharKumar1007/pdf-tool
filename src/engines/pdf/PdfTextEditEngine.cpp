@@ -590,10 +590,12 @@ Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
             }
         }
 
-        // Insert ScanReplace background cover masks directly above the last image object
-        // on scanned/image PDFs. On pure vector PDFs (no images), insert tightly right
-        // before the new text so the replaced word is cleanly covered without bleeding.
+        // Detect whether this page has images (and specifically a full-page scanned background).
         bool hasImages = false;
+        bool hasFullPageImage = false;
+        const double pageW = FPDF_GetPageWidthF(page);
+        const double pageH = FPDF_GetPageHeightF(page);
+        const double pageArea = std::max(1.0, pageW * pageH);
         size_t maskInsertIdx = 0;
         const int curCount = FPDFPage_CountObjects(page);
         for (int i = 0; i < curCount; ++i) {
@@ -601,8 +603,54 @@ Result<int> PdfTextEditEngine::applyEdits(const QString& inputPath,
             if (obj && FPDFPageObj_GetType(obj) == FPDF_PAGEOBJ_IMAGE) {
                 hasImages = true;
                 maskInsertIdx = static_cast<size_t>(i + 1);
+                float il = 0, ib = 0, ir = 0, itop = 0;
+                if (FPDFPageObj_GetBounds(obj, &il, &ib, &ir, &itop)) {
+                    const double imgArea = std::max(0.0, static_cast<double>(ir - il) * (itop - ib));
+                    if (imgArea >= pageArea * 0.55) {
+                        hasFullPageImage = true;
+                    }
+                }
             }
         }
+
+        // On scanned PDFs re-edited via ScanReplace, remove any previous visible vector text
+        // whose center sits directly inside a new ScanReplace mask so old colors/words never
+        // show through behind the new replacement.
+        if (hasFullPageImage) {
+            std::vector<int> staleTextIndices;
+            const int scanCheckCount = FPDFPage_CountObjects(page);
+            for (int i = 0; i < scanCheckCount; ++i) {
+                FPDF_PAGEOBJECT obj = FPDFPage_GetObject(page, i);
+                if (!obj || FPDFPageObj_GetType(obj) != FPDF_PAGEOBJ_TEXT) continue;
+                if (FPDFTextObj_GetTextRenderMode(obj) == FPDF_TEXTRENDERMODE_INVISIBLE) continue;
+                float tl = 0, tb = 0, tr = 0, tt = 0;
+                if (!FPDFPageObj_GetBounds(obj, &tl, &tb, &tr, &tt)) continue;
+                const QRectF tRect(tl, tb, std::max(0.0f, tr - tl), std::max(0.0f, tt - tb));
+                const QPointF tCenter = tRect.center();
+                for (const auto& op : addOps) {
+                    if (op.kind != TextEditKind::ScanReplace || op.maskRectPdf.isEmpty()) continue;
+                    const QRectF expanded = op.maskRectPdf.adjusted(-1.0, -1.0, 1.0, 1.0);
+                    if (expanded.contains(tCenter) && tRect.width() <= expanded.width() * 1.45) {
+                        staleTextIndices.push_back(i);
+                        break;
+                    }
+                }
+            }
+            std::sort(staleTextIndices.begin(), staleTextIndices.end(), std::greater<int>());
+            for (int idx : staleTextIndices) {
+                FPDF_PAGEOBJECT oldObj = FPDFPage_GetObject(page, idx);
+                if (oldObj && FPDFPage_RemoveObject(page, oldObj)) {
+                    FPDFPageObj_Destroy(oldObj);
+                    if (static_cast<size_t>(idx) < maskInsertIdx && maskInsertIdx > 0) {
+                        --maskInsertIdx;
+                    }
+                }
+            }
+        }
+
+        // Insert ScanReplace background cover masks directly above the last image object
+        // on scanned/image PDFs. On pure vector PDFs (no images), insert tightly right
+        // before the new text so the replaced word is cleanly covered without bleeding.
         for (const auto& op : addOps) {
             if (op.kind != TextEditKind::ScanReplace) continue;
             const double pad = hasImages ? 0.75 : 0.25;
