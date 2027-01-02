@@ -30,7 +30,8 @@ class EditTextCanvas;
 enum class EditorMode {
     Text = 0,
     Shapes = 1,
-    ScannedText = 2
+    ScannedText = 2,
+    BlockSelect = 3
 };
 
 struct CachedScanPage {
@@ -82,6 +83,7 @@ private:
     void triggerScanForCurrentPage();
     void evictScanCacheToBudget();
     void updateColorSwatchButton(QPushButton* btn, const QColor& color);
+    void moveBlockBy(double dx, double dy, bool pushUndo);
 
     DocumentManager* m_docManager = nullptr;
     SettingsService* m_settings = nullptr;
@@ -140,9 +142,14 @@ private:
     EditTextCanvas* m_canvas = nullptr;
     ToolPreviewBar* m_previewBar = nullptr;
 
+    QVector<int> m_blockObjIndices;
+    QVector<int> m_blockPathIndices;
+    QVector<int> m_blockEditIndices;
+
     QPushButton* m_modeTextBtn = nullptr;
     QPushButton* m_modeShapesBtn = nullptr;
     QPushButton* m_modeScanBtn = nullptr;
+    QPushButton* m_modeBlockBtn = nullptr;
     QLabel* m_scanStatusLbl = nullptr;
     QPushButton* m_scanActionBtn = nullptr;
 

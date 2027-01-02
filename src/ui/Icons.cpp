@@ -294,6 +294,18 @@ const char* svgBodyFor(IconId id) {
             <circle cx="5" cy="12" r="1.2" fill="currentColor"/>
             <circle cx="5" cy="17" r="1.2" fill="currentColor"/>
         )";
+    case IconId::ScanText:
+        return R"(
+            <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"
+                  stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <path d="M8 9h8M8 12h8M8 15h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        )";
+    case IconId::Copy:
+        return R"(
+            <rect x="9" y="9" width="11" height="11" rx="2.2" stroke="currentColor" stroke-width="1.8" fill="none"/>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"
+                  stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+        )";
     }
     return "";
 }

@@ -26,6 +26,9 @@ ReaderWidget::ReaderWidget(DocumentManager* docManager,
     m_tabs->setTabsClosable(true);
     m_tabs->setMovable(true);
     m_tabs->setDocumentMode(true);
+    m_tabs->setElideMode(Qt::ElideRight);
+    m_tabs->tabBar()->setExpanding(false);
+    m_tabs->tabBar()->setMaximumWidth(2400);
     m_tabs->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
 
     connect(m_tabs->tabBar(), &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
@@ -220,7 +223,8 @@ void ReaderWidget::addDocumentTab(const DocumentInfo& info) {
         closeFileIfOpen(path);
         m_docManager->openDocumentAsync(path);
     }, Qt::QueuedConnection);
-    const QString label = QFileInfo(info.filePath).fileName();
+    const QString fullName = QFileInfo(info.filePath).fileName();
+    const QString label = QFontMetrics(m_tabs->tabBar()->font()).elidedText(fullName, Qt::ElideRight, 185);
     const int idx = m_tabs->addTab(tab, label);
     m_tabs->setTabToolTip(idx, info.filePath);
     m_tabs->setCurrentIndex(idx);

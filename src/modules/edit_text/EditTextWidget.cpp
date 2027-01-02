@@ -107,9 +107,17 @@ public:
         update();
     }
 
+    void setBlockBox(const QRectF& pdfRect, int count) {
+        m_blockBoxPdf = pdfRect;
+        m_blockCount = count;
+        update();
+    }
+
     std::function<void(int objIdx, int pathIdx, int scanWordIdx, int addEditIdx)> onSelect;
     std::function<void(int objIdx, int pathIdx, int addEditIdx, double newOriginX, double newOriginY)> onMoved;
     std::function<int(int scanWordIdx, double newOriginX, double newOriginY)> onPromoteScanWordDrag;
+    std::function<void(const QRectF& marqueePdf)> onBlockMarqueeFinished;
+    std::function<void(double dx, double dy, bool firstStep)> onBlockDragged;
 
 protected:
     double pxPerPt() const {
@@ -232,6 +240,23 @@ protected:
 #else
         const QPointF pdfPt = screenToPdf(event->localPos());
 #endif
+
+        if (m_mode == EditorMode::BlockSelect) {
+            if (m_blockCount > 0 && !m_blockBoxPdf.isEmpty() && m_blockBoxPdf.adjusted(-6, -6, 6, 6).contains(pdfPt)) {
+                m_draggingBlock = true;
+                m_blockFirstDragStep = true;
+                m_dragStartPdf = pdfPt;
+                setCursor(Qt::SizeAllCursor);
+            } else {
+                m_drawingMarquee = true;
+                m_marqueeStartPdf = pdfPt;
+                m_marqueeEndPdf = pdfPt;
+                m_blockBoxPdf = QRectF();
+                m_blockCount = 0;
+            }
+            update();
+            return;
+        }
 
         if (m_mode == EditorMode::Shapes) {
             const int hp = hitPath(pdfPt);
@@ -363,6 +388,27 @@ protected:
 #else
         const QPointF pdfPt = screenToPdf(event->localPos());
 #endif
+        if (m_mode == EditorMode::BlockSelect) {
+            if (m_draggingBlock && onBlockDragged) {
+                const double dx = pdfPt.x() - m_dragStartPdf.x();
+                const double dy = pdfPt.y() - m_dragStartPdf.y();
+                if (std::abs(dx) > 0.1 || std::abs(dy) > 0.1) {
+                    m_dragStartPdf = pdfPt;
+                    m_blockBoxPdf.translate(dx, dy);
+                    onBlockDragged(dx, dy, m_blockFirstDragStep);
+                    m_blockFirstDragStep = false;
+                    update();
+                }
+            } else if (m_drawingMarquee) {
+                m_marqueeEndPdf = pdfPt;
+                update();
+            } else if (m_blockCount > 0 && !m_blockBoxPdf.isEmpty() && m_blockBoxPdf.adjusted(-6, -6, 6, 6).contains(pdfPt)) {
+                setCursor(Qt::SizeAllCursor);
+            } else {
+                setCursor(Qt::CrossCursor);
+            }
+            return;
+        }
         if (m_dragging) {
             const QPointF delta = pdfPt - m_dragStartPdf;
             if (delta.manhattanLength() > 1.5) {
@@ -467,6 +513,23 @@ protected:
             return;
         }
 
+        if (m_mode == EditorMode::BlockSelect) {
+            if (m_blockCount > 0 && !m_blockBoxPdf.isEmpty() && m_blockBoxPdf.adjusted(-6, -6, 6, 6).contains(pdfPt)) {
+                m_draggingBlock = true;
+                m_blockFirstDragStep = true;
+                m_dragStartPdf = pdfPt;
+                setCursor(Qt::SizeAllCursor);
+            } else {
+                m_drawingMarquee = true;
+                m_marqueeStartPdf = pdfPt;
+                m_marqueeEndPdf = pdfPt;
+                m_blockBoxPdf = QRectF();
+                m_blockCount = 0;
+            }
+            update();
+            return;
+        }
+
         if (m_mode == EditorMode::Shapes) {
             const int hp = hitPath(pdfPt);
             if (hp != m_hoverPathIdx) {
@@ -494,6 +557,22 @@ protected:
     }
 
     void mouseReleaseEvent(QMouseEvent*) override {
+        if (m_mode == EditorMode::BlockSelect) {
+            if (m_drawingMarquee) {
+                m_drawingMarquee = false;
+                const QRectF raw(QPointF(std::min(m_marqueeStartPdf.x(), m_marqueeEndPdf.x()),
+                                         std::min(m_marqueeStartPdf.y(), m_marqueeEndPdf.y())),
+                                 QPointF(std::max(m_marqueeStartPdf.x(), m_marqueeEndPdf.x()),
+                                         std::max(m_marqueeStartPdf.y(), m_marqueeEndPdf.y())));
+                if (raw.width() > 3.0 && raw.height() > 3.0 && onBlockMarqueeFinished) {
+                    onBlockMarqueeFinished(raw);
+                }
+                update();
+            }
+            m_draggingBlock = false;
+            m_blockFirstDragStep = false;
+            return;
+        }
         m_dragging = false;
         m_dragScanWordIdx = -1;
         m_hasSnapX = false;
@@ -684,6 +763,33 @@ protected:
             }
         }
 
+        // Draw Block Select snipping marquee or selected block bounding box
+        if (m_mode == EditorMode::BlockSelect) {
+            if (m_drawingMarquee) {
+                const QRectF raw(QPointF(std::min(m_marqueeStartPdf.x(), m_marqueeEndPdf.x()),
+                                         std::min(m_marqueeStartPdf.y(), m_marqueeEndPdf.y())),
+                                 QPointF(std::max(m_marqueeStartPdf.x(), m_marqueeEndPdf.x()),
+                                         std::max(m_marqueeStartPdf.y(), m_marqueeEndPdf.y())));
+                p.setPen(QPen(QColor("#6366F1"), 1.6, Qt::DashLine));
+                p.setBrush(QColor(99, 102, 241, 34));
+                p.drawRect(pdfToScreen(raw));
+            } else if (m_blockCount > 0 && !m_blockBoxPdf.isEmpty()) {
+                const QRectF sr = pdfToScreen(m_blockBoxPdf).adjusted(-4, -4, 4, 4);
+                p.setPen(QPen(QColor("#6366F1"), 2.0, Qt::DashLine));
+                p.setBrush(QColor(99, 102, 241, 24));
+                p.drawRoundedRect(sr, 4, 4);
+                const QString tag = QString("%1 item%2").arg(m_blockCount).arg(m_blockCount == 1 ? "" : "s");
+                p.setFont(QFont("Segoe UI", 9, QFont::DemiBold));
+                const QFontMetrics fm(p.font());
+                const QRect pill(qRound(sr.left()), qMax(2, qRound(sr.top()) - 22), fm.horizontalAdvance(tag) + 14, 20);
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor("#6366F1"));
+                p.drawRoundedRect(pill, 6, 6);
+                p.setPen(Qt::white);
+                p.drawText(pill, Qt::AlignCenter, tag);
+            }
+        }
+
         // Draw crisp magenta alignment snap guides while dragging
         if (m_dragging && (m_hasSnapX || m_hasSnapY)) {
             p.setPen(QPen(QColor("#EC4899"), 1.2, Qt::DashLine));
@@ -719,6 +825,13 @@ private:
     int m_hoverAddIdx = -1;
     int m_dragScanWordIdx = -1;
     bool m_dragging = false;
+    bool m_drawingMarquee = false;
+    bool m_draggingBlock = false;
+    bool m_blockFirstDragStep = false;
+    QPointF m_marqueeStartPdf;
+    QPointF m_marqueeEndPdf;
+    QRectF m_blockBoxPdf;
+    int m_blockCount = 0;
     bool m_hasSnapX = false;
     bool m_hasSnapY = false;
     double m_snapX = 0.0;
@@ -822,10 +935,12 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     m_modeTextBtn = makeModeBtn("Text");
     m_modeShapesBtn = makeModeBtn("Lines && Shapes");
     m_modeScanBtn = makeModeBtn("Scanned Text");
+    m_modeBlockBtn = makeModeBtn("Block Select");
     m_modeTextBtn->setChecked(true);
     mgLay->addWidget(m_modeTextBtn);
     mgLay->addWidget(m_modeShapesBtn);
     mgLay->addWidget(m_modeScanBtn);
+    mgLay->addWidget(m_modeBlockBtn);
     modeRow->addWidget(modeGroup);
 
     m_scanStatusLbl = new QLabel("", m_mainCard);
@@ -852,6 +967,7 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     connect(m_modeTextBtn, &QPushButton::clicked, this, [this] { setEditorMode(EditorMode::Text); });
     connect(m_modeShapesBtn, &QPushButton::clicked, this, [this] { setEditorMode(EditorMode::Shapes); });
     connect(m_modeScanBtn, &QPushButton::clicked, this, [this] { setEditorMode(EditorMode::ScannedText); });
+    connect(m_modeBlockBtn, &QPushButton::clicked, this, [this] { setEditorMode(EditorMode::BlockSelect); });
 
     m_centerStack = new QStackedWidget(m_mainCard);
     m_dropZone = new QPushButton(
@@ -1000,6 +1116,7 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
 
     // Background cover color chip (visible in Scanned Text mode)
     m_bgColorRow = new QWidget(inner);
+    m_bgColorRow->setObjectName("EditFooter");
     auto* bgLay = new QVBoxLayout(m_bgColorRow);
     bgLay->setContentsMargins(0, 0, 0, 0);
     bgLay->setSpacing(4);
@@ -1102,6 +1219,71 @@ EditTextWidget::EditTextWidget(DocumentManager* docManager, SettingsService* set
     body->addWidget(m_settingsCard, 0);
     root->addLayout(body, 1);
 
+    // Wire Block Select snipping marquee & group drag
+    m_canvas->onBlockMarqueeFinished = [this](const QRectF& marqueePdf) {
+        m_blockObjIndices.clear();
+        m_blockPathIndices.clear();
+        m_blockEditIndices.clear();
+        QRectF groupBounds;
+
+        for (const auto& o : m_pageObjects) {
+            bool isDeleted = false;
+            QRectF b = o.boundsPdf;
+            for (int i = m_edits.size() - 1; i >= 0; --i) {
+                if (m_edits[i].pageIndex == m_currentPage &&
+                    m_edits[i].kind != TextEditKind::Add &&
+                    m_edits[i].kind != TextEditKind::ScanReplace &&
+                    m_edits[i].objectIndex == o.objectIndex) {
+                    if (m_edits[i].kind == TextEditKind::Delete) isDeleted = true;
+                    else b.moveTopLeft(QPointF(m_edits[i].originX, m_edits[i].originY));
+                    break;
+                }
+            }
+            if (!isDeleted && marqueePdf.intersects(b)) {
+                m_blockObjIndices.append(o.objectIndex);
+                groupBounds = groupBounds.isEmpty() ? b : groupBounds.united(b);
+            }
+        }
+        for (const auto& p : m_pagePaths) {
+            bool isDeleted = false;
+            QRectF b = p.boundsPdf;
+            for (int i = m_edits.size() - 1; i >= 0; --i) {
+                if (m_edits[i].pageIndex == m_currentPage && m_edits[i].objectIndex == p.objectIndex) {
+                    if (m_edits[i].kind == TextEditKind::PathDelete) isDeleted = true;
+                    else if (m_edits[i].kind == TextEditKind::PathMove) b.moveTopLeft(QPointF(m_edits[i].originX, m_edits[i].originY));
+                    break;
+                }
+            }
+            if (!isDeleted && marqueePdf.intersects(b)) {
+                m_blockPathIndices.append(p.objectIndex);
+                groupBounds = groupBounds.isEmpty() ? b : groupBounds.united(b);
+            }
+        }
+        for (int i = 0; i < m_edits.size(); ++i) {
+            const auto& ed = m_edits[i];
+            if (ed.pageIndex != m_currentPage) continue;
+            if (ed.kind != TextEditKind::Add && ed.kind != TextEditKind::ScanReplace) continue;
+            const double estW = std::max(24.0, ed.newText.size() * ed.fontSize * 0.55);
+            const QRectF b(ed.originX, ed.originY - ed.fontSize * 0.2, estW, ed.fontSize * 1.25);
+            if (marqueePdf.intersects(b)) {
+                m_blockEditIndices.append(i);
+                groupBounds = groupBounds.isEmpty() ? b : groupBounds.united(b);
+            }
+        }
+
+        const int total = static_cast<int>(m_blockObjIndices.size() + m_blockPathIndices.size() + m_blockEditIndices.size());
+        m_canvas->setBlockBox(groupBounds, total);
+        m_scanStatusLbl->setText(total > 0
+            ? QString("%1 item%2 selected — drag or use Arrow keys").arg(total).arg(total == 1 ? "" : "s")
+            : "Draw a box around text/lines to move together");
+        m_selBadge->setText(total > 0
+            ? QString("Block selection: %1 item%2\nDrag the box or use Arrow keys (Shift = fine 0.25 pt nudge).")
+                  .arg(total).arg(total == 1 ? "" : "s")
+            : "Drag a selection box over any block of text or lines to move them together.");
+    };
+    m_canvas->onBlockDragged = [this](double dx, double dy, bool firstStep) {
+        moveBlockBy(dx, dy, firstStep);
+    };
     // Wire canvas selection
     m_canvas->onSelect = [this](int objIdx, int pathIdx, int scanWordIdx, int addEditIdx) {
         m_selectedObjIdx = objIdx;
@@ -1318,12 +1500,90 @@ void EditTextWidget::closePreviewDoc() {
     m_scanningPageIdx = -1;
 }
 
+void EditTextWidget::moveBlockBy(double dx, double dy, bool pushUndo) {
+    if (m_blockObjIndices.isEmpty() && m_blockPathIndices.isEmpty() && m_blockEditIndices.isEmpty()) return;
+    if (pushUndo) pushUndoSnapshot();
+
+    for (int idx : m_blockEditIndices) {
+        if (idx >= 0 && idx < m_edits.size()) {
+            m_edits[idx].originX += dx;
+            m_edits[idx].originY += dy;
+        }
+    }
+    for (int pathIdx : m_blockPathIndices) {
+        bool found = false;
+        for (int i = m_edits.size() - 1; i >= 0; --i) {
+            if (m_edits[i].pageIndex == m_currentPage &&
+                m_edits[i].kind == TextEditKind::PathMove &&
+                m_edits[i].objectIndex == pathIdx) {
+                m_edits[i].originX += dx;
+                m_edits[i].originY += dy;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            for (const auto& p : m_pagePaths) {
+                if (p.objectIndex == pathIdx) {
+                    PdfTextEditOp op;
+                    op.kind = TextEditKind::PathMove;
+                    op.pageIndex = m_currentPage;
+                    op.objectIndex = pathIdx;
+                    op.originX = p.boundsPdf.left() + dx;
+                    op.originY = p.boundsPdf.top() + dy;
+                    m_edits.append(op);
+                    break;
+                }
+            }
+        }
+    }
+    for (int objIdx : m_blockObjIndices) {
+        bool found = false;
+        for (int i = m_edits.size() - 1; i >= 0; --i) {
+            if (m_edits[i].pageIndex == m_currentPage &&
+                m_edits[i].kind != TextEditKind::Add &&
+                m_edits[i].kind != TextEditKind::ScanReplace &&
+                m_edits[i].objectIndex == objIdx) {
+                m_edits[i].originX += dx;
+                m_edits[i].originY += dy;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            for (const auto& o : m_pageObjects) {
+                if (o.objectIndex == objIdx) {
+                    PdfTextEditOp op;
+                    op.kind = TextEditKind::Move;
+                    op.pageIndex = m_currentPage;
+                    op.objectIndex = objIdx;
+                    op.newText = o.text;
+                    op.stdFont = o.matchedStdFont;
+                    op.fontSize = o.fontSize;
+                    op.color = o.color;
+                    op.originX = o.originX + dx;
+                    op.originY = o.originY + dy;
+                    m_edits.append(op);
+                    break;
+                }
+            }
+        }
+    }
+    loadCurrentPage(false);
+    updatePendingSummary();
+}
+
 void EditTextWidget::setEditorMode(EditorMode mode) {
     if (m_mode == mode) return;
     m_mode = mode;
     m_modeTextBtn->setChecked(mode == EditorMode::Text);
     m_modeShapesBtn->setChecked(mode == EditorMode::Shapes);
     m_modeScanBtn->setChecked(mode == EditorMode::ScannedText);
+    m_modeBlockBtn->setChecked(mode == EditorMode::BlockSelect);
+    m_blockObjIndices.clear();
+    m_blockPathIndices.clear();
+    m_blockEditIndices.clear();
+    if (m_canvas) m_canvas->setBlockBox(QRectF(), 0);
     m_bgColorRow->setVisible(mode == EditorMode::ScannedText);
     m_scanActionBtn->setVisible(mode == EditorMode::ScannedText && !m_inputPath.isEmpty());
 
@@ -1332,7 +1592,9 @@ void EditTextWidget::setEditorMode(EditorMode mode) {
     m_selectedScanWordIdx = -1;
     m_selectedAddEditIdx = -1;
 
-    if (mode == EditorMode::ScannedText) {
+    if (mode == EditorMode::BlockSelect) {
+        m_scanStatusLbl->setText("Drag a box around text/lines to move together");
+    } else if (mode == EditorMode::ScannedText) {
         if (m_scanCache.contains(m_currentPage)) {
             const auto& entry = m_scanCache[m_currentPage];
             m_scanStatusLbl->setText(QString("%1 word%2 detected")
@@ -2042,6 +2304,26 @@ void EditTextWidget::saveEditedPdf(bool inPlace) {
     bool linksChanged = false;
     QVector<PdfLinkInfo> updatedLinks = m_allLinks;
     for (const auto& op : m_edits) {
+        // Move overlapping /Link annotations along with moved/replaced native text
+        if ((op.kind == TextEditKind::Move || (op.kind == TextEditKind::Replace && !op.hasLinkOverride)) &&
+            op.pageIndex == m_currentPage) {
+            for (const auto& obj : m_pageObjects) {
+                if (obj.objectIndex == op.objectIndex) {
+                    const double dx = op.originX - obj.originX;
+                    const double dy = op.originY - obj.originY;
+                    if (std::abs(dx) > 0.25 || std::abs(dy) > 0.25) {
+                        for (auto& l : updatedLinks) {
+                            if (l.pageIndex == op.pageIndex &&
+                                l.rectPdf.intersects(obj.boundsPdf.adjusted(-2, -2, 2, 2))) {
+                                l.rectPdf.translate(dx, dy);
+                                linksChanged = true;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         // Also remove any /Link annotation sitting under deleted native text
         if (op.kind == TextEditKind::Delete && op.pageIndex == m_currentPage) {
             for (const auto& obj : m_pageObjects) {
@@ -2127,13 +2409,20 @@ bool EditTextWidget::eventFilter(QObject* watched, QEvent* event) {
                     return true;
                 }
             }
-            // Arrow-key micro-nudge for selected line/shape or added text (Shift = 0.25 pt fine step)
-            if (m_selectedPathIdx >= 0 || m_selectedAddEditIdx >= 0) {
+            // Arrow-key micro-nudge for Block Select, native text, lines/shapes, or added/scanned text
+            // (Arrow = 1.0 pt, Shift + Arrow = 0.25 pt fine precision step)
+            const bool hasBlock = (m_mode == EditorMode::BlockSelect &&
+                                   (!m_blockObjIndices.isEmpty() || !m_blockPathIndices.isEmpty() || !m_blockEditIndices.isEmpty()));
+            if (hasBlock || m_selectedObjIdx >= 0 || m_selectedPathIdx >= 0 || m_selectedAddEditIdx >= 0) {
                 if (k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Left || k == Qt::Key_Right) {
                     if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
                     const double step = (ke->modifiers() & Qt::ShiftModifier) ? 0.25 : 1.0;
                     const double dx = (k == Qt::Key_Right) ? step : ((k == Qt::Key_Left) ? -step : 0.0);
                     const double dy = (k == Qt::Key_Up) ? step : ((k == Qt::Key_Down) ? -step : 0.0);
+                    if (hasBlock) {
+                        moveBlockBy(dx, dy, true);
+                        return true;
+                    }
                     if (m_selectedAddEditIdx >= 0 && m_selectedAddEditIdx < m_edits.size()) {
                         m_edits[m_selectedAddEditIdx].originX += dx;
                         m_edits[m_selectedAddEditIdx].originY += dy;
@@ -2158,6 +2447,37 @@ bool EditTextWidget::eventFilter(QObject* watched, QEvent* event) {
                                     op.objectIndex = m_selectedPathIdx;
                                     op.originX = p.boundsPdf.left() + dx;
                                     op.originY = p.boundsPdf.top() + dy;
+                                    m_edits.append(op);
+                                    break;
+                                }
+                            }
+                        }
+                    } else if (m_selectedObjIdx >= 0) {
+                        bool found = false;
+                        for (int i = m_edits.size() - 1; i >= 0; --i) {
+                            if (m_edits[i].pageIndex == m_currentPage &&
+                                m_edits[i].kind != TextEditKind::Add &&
+                                m_edits[i].kind != TextEditKind::ScanReplace &&
+                                m_edits[i].objectIndex == m_selectedObjIdx) {
+                                m_edits[i].originX += dx;
+                                m_edits[i].originY += dy;
+                                found = true;
+                                break;
+                            }
+                        }
+                        if (!found) {
+                            for (const auto& o : m_pageObjects) {
+                                if (o.objectIndex == m_selectedObjIdx) {
+                                    PdfTextEditOp op;
+                                    op.kind = TextEditKind::Move;
+                                    op.pageIndex = m_currentPage;
+                                    op.objectIndex = m_selectedObjIdx;
+                                    op.newText = o.text;
+                                    op.stdFont = o.matchedStdFont;
+                                    op.fontSize = o.fontSize;
+                                    op.color = o.color;
+                                    op.originX = o.originX + dx;
+                                    op.originY = o.originY + dy;
                                     m_edits.append(op);
                                     break;
                                 }

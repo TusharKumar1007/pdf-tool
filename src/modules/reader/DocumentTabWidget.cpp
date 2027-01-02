@@ -1,4 +1,5 @@
 #include "core/PageRangeParser.hpp"
+#include "engines/ocr/OcrEngine.hpp"
 #include "modules/reader/DocumentTabWidget.hpp"
 #include "modules/reader/LinksDialog.hpp"
 #include "modules/reader/PrintDialog.hpp"
@@ -6,23 +7,37 @@
 #include "settings/ThemeService.hpp"
 #include "ui/Icons.hpp"
 
+#include <QApplication>
+#include <QCheckBox>
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QDialog>
 #include <QDir>
+#include <QEasingCurve>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QUuid>
 #include <QFrame>
+#include <QFutureWatcher>
+#include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPrintDialog>
 #include <QPrinter>
 #include <QProgressDialog>
+#include <QPropertyAnimation>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QSplitter>
+#include <QTimer>
+#include <QUuid>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrent>
 #include <algorithm>
 
 namespace pdfstudio {
@@ -33,6 +48,299 @@ QFrame* makeDivider(QWidget* parent) {
     div->setObjectName("VDivider");
     div->setFixedHeight(22);
     return div;
+}
+
+void showFloatingPill(QWidget* anchor, const QString& text, bool success) {
+    if (!anchor) return;
+    auto* pill = new QFrame(anchor);
+    pill->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    pill->setAttribute(Qt::WA_DeleteOnClose, true);
+    const QString borderCol = success ? "rgba(16, 185, 129, 0.55)" : "rgba(245, 158, 11, 0.55)";
+    const QString dotBg = success ? "#10B981" : "#F59E0B";
+    pill->setStyleSheet(QString(
+        "QFrame { background: rgba(15, 23, 42, 0.94); border: 1px solid %1; border-radius: 18px; }"
+        "QLabel { color: #F8FAFC; font-size: 12.5px; font-weight: 600; background: transparent; border: none; }")
+        .arg(borderCol));
+    auto* lay = new QHBoxLayout(pill);
+    lay->setContentsMargins(14, 8, 16, 8);
+    lay->setSpacing(8);
+    auto* dot = new QLabel(success ? "✓" : "!", pill);
+    dot->setFixedSize(20, 20);
+    dot->setAlignment(Qt::AlignCenter);
+    dot->setStyleSheet(QString(
+        "background: %1; color: #FFFFFF; border-radius: 10px; font-size: 12px; font-weight: 700;").arg(dotBg));
+    auto* lbl = new QLabel(text, pill);
+    lay->addWidget(dot);
+    lay->addWidget(lbl);
+    pill->adjustSize();
+
+    const int x = (anchor->width() - pill->width()) / 2;
+    const int endY = anchor->height() - pill->height() - 28;
+    const int startY = endY + 26;
+    pill->move(x, startY);
+
+    auto* eff = new QGraphicsOpacityEffect(pill);
+    eff->setOpacity(0.0);
+    pill->setGraphicsEffect(eff);
+    pill->show();
+    pill->raise();
+
+    auto* slideIn = new QPropertyAnimation(pill, "pos", pill);
+    slideIn->setDuration(190);
+    slideIn->setStartValue(QPoint(x, startY));
+    slideIn->setEndValue(QPoint(x, endY));
+    slideIn->setEasingCurve(QEasingCurve::OutCubic);
+    slideIn->start(QAbstractAnimation::DeleteWhenStopped);
+
+    auto* fadeIn = new QPropertyAnimation(eff, "opacity", pill);
+    fadeIn->setDuration(170);
+    fadeIn->setStartValue(0.0);
+    fadeIn->setEndValue(1.0);
+    fadeIn->start(QAbstractAnimation::DeleteWhenStopped);
+
+    QTimer::singleShot(1800, pill, [pill, eff, x, endY] {
+        auto* fadeOut = new QPropertyAnimation(eff, "opacity", pill);
+        fadeOut->setDuration(240);
+        fadeOut->setStartValue(1.0);
+        fadeOut->setEndValue(0.0);
+        auto* slideOut = new QPropertyAnimation(pill, "pos", pill);
+        slideOut->setDuration(240);
+        slideOut->setStartValue(QPoint(x, endY));
+        slideOut->setEndValue(QPoint(x, endY + 18));
+        slideOut->setEasingCurve(QEasingCurve::InCubic);
+        QObject::connect(fadeOut, &QPropertyAnimation::finished, pill, &QWidget::close);
+        fadeOut->start(QAbstractAnimation::DeleteWhenStopped);
+        slideOut->start(QAbstractAnimation::DeleteWhenStopped);
+    });
+}
+
+class SnipOcrOverlay : public QWidget {
+public:
+    explicit SnipOcrOverlay(QWidget* targetViewport)
+        : QWidget(targetViewport), m_target(targetViewport) {
+        setCursor(Qt::CrossCursor);
+        setMouseTracking(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setGeometry(targetViewport->rect());
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setAttribute(Qt::WA_DeleteOnClose, true);
+        // Intercept Esc at the app event filter level before MainWindow's F11 shortcut
+        // (avoids Qt "Ambiguous shortcut overload" between two QShortcut(Key_Escape) objects).
+        qApp->installEventFilter(this);
+    }
+
+    ~SnipOcrOverlay() override {
+        qApp->removeEventFilter(this);
+    }
+
+    std::function<void(const QRect& rect)> onSnipped;
+    std::function<void()> onCancelled;
+
+protected:
+    bool eventFilter(QObject*, QEvent* e) override {
+        if (e->type() == QEvent::ShortcutOverride || e->type() == QEvent::KeyPress) {
+            auto* ke = static_cast<QKeyEvent*>(e);
+            if (ke->key() == Qt::Key_Escape) {
+                e->accept();
+                if (e->type() == QEvent::KeyPress) {
+                    if (onCancelled) onCancelled();
+                    close();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+    void mousePressEvent(QMouseEvent* e) override {
+        if (e->button() == Qt::RightButton) {
+            if (onCancelled) onCancelled();
+            close();
+            return;
+        }
+        if (e->button() != Qt::LeftButton) return;
+        m_dragging = true;
+        m_start = e->pos();
+        m_end = e->pos();
+        update();
+    }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if (!m_dragging) return;
+        m_end = e->pos();
+        update();
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if (!m_dragging || e->button() != Qt::LeftButton) return;
+        m_dragging = false;
+        const QRect sel = QRect(m_start, m_end).normalized().intersected(rect());
+        hide();
+        if (sel.width() >= 10 && sel.height() >= 8) {
+            if (onSnipped) onSnipped(sel);
+        } else if (onCancelled) {
+            onCancelled();
+        }
+        close();
+    }
+    void keyPressEvent(QKeyEvent* e) override {
+        if (e->key() == Qt::Key_Escape) {
+            if (onCancelled) onCancelled();
+            close();
+        }
+    }
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        if (m_dragging) {
+            const QRect sel = QRect(m_start, m_end).normalized();
+            // Clear translucent green tint with dashed border so underlying text stays 100% visible
+            p.setPen(QPen(QColor("#10B981"), 2.0, Qt::DashLine));
+            p.setBrush(QColor(16, 185, 129, 34));
+            p.drawRect(sel);
+        } else {
+            const QString hint = "Drag over any text region to copy with OCR  ·  Esc to cancel";
+            p.setFont(QFont("Segoe UI", 10, QFont::DemiBold));
+            const QFontMetrics fm(p.font());
+            const QRect pill((width() - fm.horizontalAdvance(hint) - 28) / 2, 16,
+                             fm.horizontalAdvance(hint) + 28, 30);
+            p.setPen(QPen(QColor(16, 185, 129, 140), 1.0));
+            p.setBrush(QColor(15, 23, 42, 230));
+            p.drawRoundedRect(pill, 15, 15);
+            p.setPen(Qt::white);
+            p.drawText(pill, Qt::AlignCenter, hint);
+        }
+    }
+
+private:
+    QWidget* m_target = nullptr;
+    bool m_dragging = false;
+    QPoint m_start;
+    QPoint m_end;
+};
+
+void showOcrResultDialog(QWidget* parent, QWidget* toastAnchor, const OcrPageResult& ocr) {
+    static bool s_autoCopy = false;
+
+    auto* dlg = new QDialog(parent);
+    dlg->setAttribute(Qt::WA_DeleteOnClose, true);
+    dlg->setWindowTitle("OCR Result");
+    dlg->setMinimumSize(360, 420);
+    dlg->resize(400, 460);
+    dlg->setStyleSheet(
+        "QDialog { background: #141724; color: #F1F5F9; }"
+        "QLabel#OcrResTitle { color: #F8FAFC; font-size: 16px; font-weight: 700; }"
+        "QLabel#OcrResMeta { color: #94A3B8; font-size: 11.5px; }"
+        "QPlainTextEdit#OcrResText {"
+        "  background: #1C2032; color: #F8FAFC; border: 1px solid rgba(255,255,255,0.10);"
+        "  border-radius: 10px; padding: 10px 12px; font-size: 13.5px; selection-background-color: #10B981;"
+        "}"
+        "QFrame#OcrResSep { background: rgba(255,255,255,0.08); border: none; }"
+        "QCheckBox#OcrResCheck { color: #CBD5E1; font-size: 12.5px; spacing: 8px; }"
+        "QPushButton#OcrCopyAllBtn {"
+        "  background: #10B981; color: #FFFFFF; border: none; border-radius: 10px;"
+        "  min-height: 40px; font-size: 13.5px; font-weight: 700;"
+        "}"
+        "QPushButton#OcrCopyAllBtn:hover { background: #059669; }");
+
+    auto* root = new QVBoxLayout(dlg);
+    root->setContentsMargins(18, 16, 18, 16);
+    root->setSpacing(12);
+
+    auto* hdr = new QHBoxLayout();
+    hdr->setSpacing(8);
+    auto* iconLbl = new QLabel(dlg);
+    iconLbl->setPixmap(Icons::get(IconId::ScanText, QColor("#10B981"), 20).pixmap(20, 20));
+    auto* titleLbl = new QLabel("Result", dlg);
+    titleLbl->setObjectName("OcrResTitle");
+    auto* metaLbl = new QLabel(QString("%1 word%2")
+                                   .arg(ocr.words.size())
+                                   .arg(ocr.words.size() == 1 ? "" : "s"),
+                               dlg);
+    metaLbl->setObjectName("OcrResMeta");
+    hdr->addWidget(iconLbl);
+    hdr->addWidget(titleLbl);
+    hdr->addStretch(1);
+    hdr->addWidget(metaLbl);
+    root->addLayout(hdr);
+
+    auto* textBox = new QPlainTextEdit(dlg);
+    textBox->setObjectName("OcrResText");
+    root->addWidget(textBox, 1);
+
+    auto* sep = new QFrame(dlg);
+    sep->setObjectName("OcrResSep");
+    sep->setFixedHeight(1);
+    root->addWidget(sep);
+
+    auto* singleLineChk = new QCheckBox("Single line", dlg);
+    singleLineChk->setObjectName("OcrResCheck");
+    auto* sepParaChk = new QCheckBox("Separate paragraphs", dlg);
+    sepParaChk->setObjectName("OcrResCheck");
+    sepParaChk->setChecked(true);
+    auto* autoCopyChk = new QCheckBox("Copy recognized text automatically", dlg);
+    autoCopyChk->setObjectName("OcrResCheck");
+    autoCopyChk->setChecked(s_autoCopy);
+    root->addWidget(singleLineChk);
+    root->addWidget(sepParaChk);
+    root->addWidget(autoCopyChk);
+
+    auto* copyBtn = new QPushButton("  Copy all", dlg);
+    copyBtn->setObjectName("OcrCopyAllBtn");
+    copyBtn->setIcon(Icons::get(IconId::Copy, Qt::white, 16));
+    copyBtn->setIconSize(QSize(16, 16));
+    copyBtn->setCursor(Qt::PointingHandCursor);
+    root->addWidget(copyBtn);
+
+    QStringList rawLines;
+    for (const auto& l : ocr.lines) {
+        const QString t = l.text.trimmed();
+        if (!t.isEmpty()) rawLines.append(t);
+    }
+    if (rawLines.isEmpty() && !ocr.fullText.trimmed().isEmpty()) {
+        rawLines = ocr.fullText.trimmed().split('\n');
+    }
+
+    auto formatText = [rawLines, singleLineChk, sepParaChk, textBox] {
+        QString formatted;
+        if (singleLineChk->isChecked()) {
+            formatted = rawLines.join(' ');
+        } else if (sepParaChk->isChecked()) {
+            formatted = rawLines.join("\n\n");
+        } else {
+            formatted = rawLines.join('\n');
+        }
+        textBox->setPlainText(formatted);
+    };
+    QObject::connect(singleLineChk, &QCheckBox::toggled, dlg, [sepParaChk, formatText](bool on) {
+        if (on) sepParaChk->setChecked(false);
+        formatText();
+    });
+    QObject::connect(sepParaChk, &QCheckBox::toggled, dlg, [singleLineChk, formatText](bool on) {
+        if (on) singleLineChk->setChecked(false);
+        formatText();
+    });
+    QObject::connect(autoCopyChk, &QCheckBox::toggled, dlg, [](bool on) {
+        s_autoCopy = on;
+    });
+    formatText();
+
+    if (s_autoCopy && !textBox->toPlainText().trimmed().isEmpty()) {
+        if (QClipboard* cb = QApplication::clipboard()) {
+            cb->setText(textBox->toPlainText());
+        }
+        showFloatingPill(toastAnchor, "Copied region text", true);
+    }
+
+    QObject::connect(copyBtn, &QPushButton::clicked, dlg, [textBox, copyBtn, toastAnchor] {
+        if (QClipboard* cb = QApplication::clipboard()) {
+            cb->setText(textBox->toPlainText());
+        }
+        copyBtn->setText("  ✓ Copied!");
+        showFloatingPill(toastAnchor, "Copied region text", true);
+        QTimer::singleShot(1400, copyBtn, [copyBtn] { copyBtn->setText("  Copy all"); });
+    });
+
+    dlg->show();
+    dlg->raise();
+    dlg->activateWindow();
 }
 } // namespace
 
@@ -152,6 +460,46 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     m_findBtn->setToolTip("Search text (Ctrl+F)");
     m_findBtn->setCursor(Qt::PointingHandCursor);
 
+    auto* ocrSnipBtn = new QPushButton("  OCR Snip", toolbar);
+    ocrSnipBtn->setObjectName("ToolbarChip");
+    ocrSnipBtn->setIcon(Icons::get(IconId::ScanText, QColor("#94A3B8"), 15));
+    ocrSnipBtn->setIconSize(QSize(15, 15));
+    ocrSnipBtn->setCheckable(true);
+    ocrSnipBtn->setToolTip("Drag a box over any scanned region to copy its text with offline OCR");
+    ocrSnipBtn->setCursor(Qt::PointingHandCursor);
+    ocrSnipBtn->setVisible(OcrEngine::isAvailable());
+    connect(ocrSnipBtn, &QPushButton::clicked, this, [this, ocrSnipBtn](bool checked) {
+        if (!checked) return;
+        auto* overlay = new SnipOcrOverlay(m_viewport);
+        overlay->onCancelled = [ocrSnipBtn] { ocrSnipBtn->setChecked(false); };
+        overlay->onSnipped = [this, ocrSnipBtn](const QRect& selRect) {
+            ocrSnipBtn->setChecked(false);
+            QImage crop = m_viewport->grab(selRect).toImage();
+            if (crop.isNull()) return;
+            // Upscale small snips so offline OCR reads small printed fonts cleanly
+            if (crop.height() < 120) {
+                crop = crop.scaled(crop.width() * 2, crop.height() * 2,
+                                   Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            }
+            auto* watcher = new QFutureWatcher<Result<OcrPageResult>>(this);
+            connect(watcher, &QFutureWatcher<Result<OcrPageResult>>::finished, this, [this, watcher] {
+                const auto res = watcher->result();
+                watcher->deleteLater();
+                if (res.isErr() || res.value().fullText.trimmed().isEmpty()) {
+                    showFloatingPill(m_viewport, "No text detected in region", false);
+                    return;
+                }
+                showOcrResultDialog(this, m_viewport, res.value());
+            });
+            watcher->setFuture(QtConcurrent::run([crop]() {
+                return OcrEngine::recognizeImage(crop);
+            }));
+        };
+        overlay->show();
+        overlay->raise();
+        overlay->setFocus();
+    });
+
     m_annotateBtn = new QPushButton("  Annotate", toolbar);
     m_annotateBtn->setObjectName("ToolbarChip");
     m_annotateBtn->setCheckable(true);
@@ -199,6 +547,7 @@ DocumentTabWidget::DocumentTabWidget(const DocumentInfo& info,
     tb->addSpacing(4);
     tb->addWidget(m_modeCombo);
     tb->addStretch(1);
+    tb->addWidget(ocrSnipBtn);
     tb->addWidget(m_findBtn);
     tb->addWidget(m_annotateBtn);
     tb->addWidget(m_printBtn);

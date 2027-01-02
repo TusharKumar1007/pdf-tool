@@ -62,7 +62,9 @@ enum class IconId {
     Sparkles,
     Shield,
     FilePlus,
-    ListView
+    ListView,
+    ScanText,
+    Copy
 };
 
 /**

@@ -200,6 +200,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
         &storageBody);
 
     auto* outWrap = new QWidget(storageCard);
+    outWrap->setObjectName("SettingsTransparent");
     auto* outRow = new QHBoxLayout(outWrap);
     outRow->setContentsMargins(0, 0, 0, 0);
     outRow->setSpacing(10);
@@ -260,6 +261,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
         &perfBody);
 
     auto* renderWrap = new QWidget(perfCard);
+    renderWrap->setObjectName("SettingsTransparent");
     auto* renderRow = new QHBoxLayout(renderWrap);
     renderRow->setContentsMargins(0, 0, 0, 0);
     renderRow->setSpacing(10);
@@ -288,6 +290,7 @@ SettingsWidget::SettingsWidget(SettingsService* settings, QWidget* parent)
         renderWrap));
 
     auto* editorWrap = new QWidget(perfCard);
+    editorWrap->setObjectName("SettingsTransparent");
     auto* editorRow = new QHBoxLayout(editorWrap);
     editorRow->setContentsMargins(0, 0, 0, 0);
     editorRow->setSpacing(10);
@@ -360,7 +363,7 @@ void SettingsWidget::applyTheme(AppTheme theme) {
     const QString popupHover = t.isDark ? "#1F294D" : t.panelHover.name();
 
     setStyleSheet(QString(
-        "QWidget#SettingsScreen, QWidget#SettingsPage { background: transparent; }"
+        "QWidget#SettingsScreen, QWidget#SettingsPage, QWidget#SettingsTransparent { background: transparent; border: none; }"
         "QLabel#SettingsIconTile {"
         "  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #4F7BFF, stop:1 #7C3AED);"
         "  border-radius: 12px;"
